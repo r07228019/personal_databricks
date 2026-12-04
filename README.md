@@ -80,6 +80,7 @@ run_etl notebook 依 crawler_config 的 to_etl 分流
 - 設定表只有 `task_name`、`config_json`（整行 JSON 字串）、`updated_at` 三欄，不把 JSON 展開，因為 `etl_config` 的 nested key 含 `(`、`/` 等 Delta 不允許的字元。
 - 檔名規則沿用原本 S3 的 key：多數是 `<task_name>.<file_format>`；`soilLiquefaction` 是每個縣市一個 `liquefaction_<代碼>_<縣市>_<l|m|h>.json`；`CWB` 是 `<資料夾>_<原檔名>`。
 - Volume 內同名檔案直接覆蓋（`common.storage.write_bytes`：先寫暫存檔、確認大小後 `os.replace`）。
+- 爬蟲寫入前會先檢查內容（`giscovery_crawler/sink.py` 的 `validate_content`），不符就拋 `InvalidContentError`、job 失敗，既有檔案不會被覆蓋：所有檔案不可為空、開頭不可是 HTML；zip / ods 要有 zip 簽章；kml 要是含 `<kml>` 的 XML；json 要能解析。來源網站擋掉境外 IP 時常回 HTTP 200 的 HTML 錯誤頁（例如水利署防火牆的 Request Rejected），以前會被當成資料存下來。
 
 ### ETL 階段
 
@@ -148,7 +149,7 @@ jsonl 的 `schedule` 欄位沿用 AWS EventBridge 的 6 欄位 cron（分 時 �
 1. 在 `src/jobs/config/data/cfh-gis20-ddb-crawler-config.jsonl` 加一行（至少要有 `task_name`、`category`）。
 2. 新增 `src/jobs/giscovery/crawlers/<task_name>.py`，實作 `main(sink, params) -> list[str]`：
    - `params` 是 jsonl 那一行的 dict。
-   - `sink.write(file_name, content)` 寫檔（`bytes` 或 `str`），回傳完整路徑。
+   - `sink.write(file_name, content)` 寫檔（`bytes` 或 `str`），回傳完整路徑；寫入前會依副檔名檢查內容（見「設定與資料流」）。
    - 需要密碼時改成 `main(sink, params, secrets)`，`secrets(scope, key)` 對應 `dbutils.secrets.get`。
    - data.gov.tw 的搜尋用 `giscovery_crawler.datagov`，HTTP 用 `giscovery_crawler.http`。
 3. `python scripts/gen_crawler_jobs.py` 產生 job yml。
