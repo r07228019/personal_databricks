@@ -18,8 +18,8 @@
 # MAGIC |---|---|
 # MAGIC | `task_name` | 必填，對應兩張設定表的 `task_name` |
 # MAGIC | `input_path` | 輸入檔完整路徑；空白 = ETL 讀 `/Volumes/<catalog>/<schema>/<source_volume>/<task_name>/<task_name>.<file_format>`，複製則處理整個 `<task_name>/` 目錄 |
-# MAGIC | `crawler_config_table` / `etl_config_table` | 設定表完整名稱，預設 `test.giscovery.crawler_config` / `test.giscovery.etl_config` |
-# MAGIC | `catalog` / `schema` | 輸入與輸出 Volume 所在位置，預設 `test` / `giscovery` |
+# MAGIC | `crawler_config_table` / `etl_config_table` | 設定表完整名稱，預設 `gis.giscovery.crawler_config` / `gis.giscovery.etl_config` |
+# MAGIC | `catalog` / `schema` | 輸入與輸出 Volume 所在位置，預設 `gis` / `giscovery` |
 # MAGIC | `source_volume` / `output_volume` | 預設 `crawlersink` / `etldestined` |
 # MAGIC | `repo_root` | repo 根目錄（bundle 部署時為 `${workspace.file_path}`），用來 import `common` |
 

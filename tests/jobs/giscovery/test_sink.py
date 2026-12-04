@@ -4,9 +4,9 @@ from giscovery_crawler.sink import VolumeSink
 
 
 def test_paths():
-    sink = VolumeSink(catalog="test", schema="giscovery", volume="crawlersink", task_name="cathayATM")
-    assert sink.base_dir == "/Volumes/test/giscovery/crawlersink/cathayATM"
-    assert sink.path_for("cathayATM.json") == "/Volumes/test/giscovery/crawlersink/cathayATM/cathayATM.json"
+    sink = VolumeSink(catalog="gis", schema="giscovery", volume="crawlersink", task_name="cathayATM")
+    assert sink.base_dir == "/Volumes/gis/giscovery/crawlersink/cathayATM"
+    assert sink.path_for("cathayATM.json") == "/Volumes/gis/giscovery/crawlersink/cathayATM/cathayATM.json"
 
 
 def test_write_str_and_bytes(tmp_path):

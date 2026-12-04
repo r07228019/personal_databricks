@@ -29,17 +29,28 @@ def test_source_url_default_hour(cfg):
 
 def test_dest_path(cfg):
     params = RunParams(date(2026, 11, 14), 8)
-    assert build_dest_path(cfg["destination"], params) == (
-        "/Volumes/test/cwa_data/data/temperature/temperature_map/202611140800.jpg"
+    assert build_dest_path(cfg["destination"], params, "gis") == (
+        "/Volumes/gis/cwa_data/data/temperature/temperature_map/202611140800.jpg"
     )
 
 
 def test_dest_path_tolerates_slashes_in_sub_dir(cfg):
     dest_cfg = {**cfg["destination"], "sub_dir": "/temperature/temperature_map/"}
     params = RunParams(date(2026, 11, 15), 0)
-    assert build_dest_path(dest_cfg, params) == (
-        "/Volumes/test/cwa_data/data/temperature/temperature_map/202611150000.jpg"
+    assert build_dest_path(dest_cfg, params, "gis") == (
+        "/Volumes/gis/cwa_data/data/temperature/temperature_map/202611150000.jpg"
     )
+
+
+@pytest.mark.parametrize("catalog", ["", "  "])
+def test_dest_path_requires_catalog(cfg, catalog):
+    with pytest.raises(ValueError):
+        build_dest_path(cfg["destination"], RunParams(date(2026, 11, 14), 8), catalog)
+
+
+def test_config_has_no_catalog(cfg):
+    """catalog comes from the job parameter (databricks.yml var.catalog), not config.json."""
+    assert "catalog" not in cfg["destination"]
 
 
 def test_config_has_defaults_used_by_notebook(cfg):

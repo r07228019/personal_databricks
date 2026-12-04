@@ -9,8 +9,8 @@ include:
 # 這取代了 reference pipeline 裡 sed 置換 <CDL_WORKSPACE_HOST> 的步驟，repo 內不留任何環境相關的值。
 variables:
   catalog:
-    description: Unity Catalog catalog 名稱
-    default: test
+    description: Unity Catalog catalog 名稱（所有 job 共用，dailyCWATemperatureMap 也由 job 參數 catalog 取得）
+    default: gis
   giscovery_schema:
     description: giscovery 設定表與 Volume 所在的 schema
     default: giscovery
