@@ -33,7 +33,7 @@ Job 命名一律用 lowerCamelCase、不加專案前綴（爬蟲 job 直接沿�
 │   └── giscovery/<task_name>.job.yml   # 13 個爬蟲 job，由 scripts/gen_crawler_jobs.py 產生
 ├── common/                          # 跨 job 共用模組（config 讀取、HTTP 重試、Volume 寫檔）
 ├── src/jobs/
-│   ├── test/DailyCWATemperatureMap/ # CWA 溫度圖 job（notebook + config.json + 專屬套件）
+│   ├── test/DailyCWATemperatureMap/ # CWA 溫度圖 job（notebook + config.json + 專屬套件；catalog 由 job 參數傳入）
 │   ├── giscovery/
 │   │   ├── run_crawler.py           # 13 個爬蟲 job 共用的 notebook 進入點（參數 task_name）
 │   │   ├── run_etl.py               # crawlerEtl job 的 notebook（參數 task_name）
