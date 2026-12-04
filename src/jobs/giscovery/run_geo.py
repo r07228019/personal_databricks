@@ -17,10 +17,10 @@
 # MAGIC | 參數 | 說明 |
 # MAGIC |---|---|
 # MAGIC | `task_name` | 必填，對應 crawler_config 與 geo_config 的 `task_name` |
-# MAGIC | `crawler_config_table` / `geo_config_table` | 設定表完整名稱，預設 `test.giscovery.crawler_config` / `test.giscovery.geo_config` |
-# MAGIC | `catalog` / `schema` | 輸入與輸出 Volume 所在位置，預設 `test` / `giscovery` |
+# MAGIC | `crawler_config_table` / `geo_config_table` | 設定表完整名稱，預設 `gis.giscovery.crawler_config` / `gis.giscovery.geo_config` |
+# MAGIC | `catalog` / `schema` | 輸入與輸出 Volume 所在位置，預設 `gis` / `giscovery` |
 # MAGIC | `source_volume` / `output_volume` | 預設 `etldestined` / `geoready`（輸出 Volume 不存在會自動建立） |
-# MAGIC | `geocode_cache_table` | 地址快取表，預設 `test.giscovery.geocode_cache`（不存在會自動建立） |
+# MAGIC | `geocode_cache_table` | 地址快取表，預設 `gis.giscovery.geocode_cache`（不存在會自動建立） |
 # MAGIC | `geocode_monthly_limit` | 每月（台北時間）Google Geocoding 呼叫上限，預設 `9000` |
 # MAGIC | `geocode_max_qps` | Google Geocoding 每秒最多幾次（所有 worker 合計），預設 `20`；超過速率限制時會退避重試 |
 # MAGIC | `secret_scope` / `secret_key` | Google API key 所在的 secret，預設 `gis-scope` / `googlemaps-api-key` |

@@ -30,7 +30,7 @@ def test_source_url_default_hour(cfg):
 def test_dest_path(cfg):
     params = RunParams(date(2026, 11, 14), 8)
     assert build_dest_path(cfg["destination"], params) == (
-        "/Volumes/test/cwa_data/data/temperature/temperature_map/202611140800.jpg"
+        "/Volumes/gis/cwa_data/data/temperature/temperature_map/202611140800.jpg"
     )
 
 
@@ -38,7 +38,7 @@ def test_dest_path_tolerates_slashes_in_sub_dir(cfg):
     dest_cfg = {**cfg["destination"], "sub_dir": "/temperature/temperature_map/"}
     params = RunParams(date(2026, 11, 15), 0)
     assert build_dest_path(dest_cfg, params) == (
-        "/Volumes/test/cwa_data/data/temperature/temperature_map/202611150000.jpg"
+        "/Volumes/gis/cwa_data/data/temperature/temperature_map/202611150000.jpg"
     )
 
 

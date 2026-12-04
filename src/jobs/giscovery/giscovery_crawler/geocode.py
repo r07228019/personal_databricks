@@ -1,6 +1,6 @@
 """地址轉座標（Google Geocoding API），含 Delta 快取與每月呼叫上限。
 
-- 快取表（預設 test.giscovery.geocode_cache）以地址為 key，只 append 不改：
+- 快取表（預設 gis.giscovery.geocode_cache）以地址為 key，只 append 不改：
   同一地址有多筆時取最新一筆。append 不會和其他 run 的寫入衝突，可多個 task 並行。
 - 每月上限：本月（台北時間）快取表裡 provider=google 的筆數就是本月已呼叫的次數
   （ZERO_RESULTS 也會記錄，因為一樣計費），超過上限的地址留到下個月再查。

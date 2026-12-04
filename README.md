@@ -57,24 +57,24 @@ Job 命名一律用 lowerCamelCase、不加專案前綴（爬蟲 job 直接沿�
 src/jobs/config/data/cfh-gis20-ddb-crawler-config.jsonl
         │  updateGiscoveryConfig job（部署時自動執行，或手動執行）
         ▼
-test.giscovery.crawler_config（Delta；task_name / config_json / updated_at）
+gis.giscovery.crawler_config（Delta；task_name / config_json / updated_at）
         │  run_crawler notebook 依 task_name 讀一行
         ▼
 crawlers/<task_name>.py main(sink, params)
         │
         ▼
-/Volumes/test/giscovery/crawlersink/<task_name>/<檔案>
+/Volumes/gis/giscovery/crawlersink/<task_name>/<檔案>
         │  爬蟲 job 的 etl task（Run Job）帶 task_name 觸發 crawlerEtl
         ▼
 run_etl notebook 依 crawler_config 的 to_etl 分流
-        ├─ to_etl=true：依 etl_config（test.giscovery.etl_config）轉換
+        ├─ to_etl=true：依 etl_config（gis.giscovery.etl_config）轉換
         └─ 其他：原封不動複製
         │
         ▼
-/Volumes/test/giscovery/etldestined/<task_name>/<同檔名>
+/Volumes/gis/giscovery/etldestined/<task_name>/<同檔名>
         │  geo_config 有列的 task：geo task（Run Job）帶 task_name 觸發 geoNormalize
         ▼
-/Volumes/test/giscovery/geoready/<task_name>/<task_name>.parquet（EPSG:4326 GeoParquet）
+/Volumes/gis/giscovery/geoready/<task_name>/<task_name>.parquet（EPSG:4326 GeoParquet）
 ```
 
 - 設定表只有 `task_name`、`config_json`（整行 JSON 字串）、`updated_at` 三欄，不把 JSON 展開，因為 `etl_config` 的 nested key 含 `(`、`/` 等 Delta 不允許的字元。
@@ -102,7 +102,7 @@ run_etl notebook 依 crawler_config 的 to_etl 分流
 
 Databricks 版新增的階段，原本 AWS 沒有。把各種格式的地理資料統一成 **EPSG:4326 的 GeoParquet**（WKB 幾何欄 `geometry` + `bbox`，GeoParquet 1.1），之後 Databricks SQL 的 `ST_*` 函式、GeoPandas、RustGIS 桌面版都讀同一份。
 
-- **設定**：`src/jobs/config/data/cfh-gis20-geo-config.jsonl` → `test.giscovery.geo_config`（由 `updateGiscoveryConfig` 同步）。有列的 task，`gen_crawler_jobs.py` 才會在爬蟲 job 加 `geo` task（`etl` 成功後以 `run_job_task` 觸發 `geoNormalize`）。
+- **設定**：`src/jobs/config/data/cfh-gis20-geo-config.jsonl` → `gis.giscovery.geo_config`（由 `updateGiscoveryConfig` 同步）。有列的 task，`gen_crawler_jobs.py` 才會在爬蟲 job 加 `geo` task（`etl` 成功後以 `run_job_task` 觸發 `geoNormalize`）。
 - **讀檔方式（`reader`）**，實作在 `giscovery_crawler/geo.py`：
 
   | reader | task | 說明 |
@@ -111,14 +111,14 @@ Databricks 版新增的階段，原本 AWS 沒有。把各種格式的地理資�
   | `json_points` | `cathayATM` | 依縣市分組的 JSON，`Latitude` / `Longitude` 轉點位，`Type` 展開成 `Type_<欄位>` |
   | `geocode` | `renewableEnergyPlant`、`medicalInstituteInfo` | 只有地址，經 Google Geocoding 轉成點位 |
 
-- **輸出**：`/Volumes/test/giscovery/geoready/<task_name>/<task_name>.parquet`；一個檔有多個圖層時（KML 同時有面與點）是 `<task_name>_<圖層>.parquet`，例如 `historicalTyphoonFloodArea_polygons.parquet`。這次沒產出的舊 parquet 會刪除。`geoready` Volume 不存在時會自動建立。
+- **輸出**：`/Volumes/gis/giscovery/geoready/<task_name>/<task_name>.parquet`；一個檔有多個圖層時（KML 同時有面與點）是 `<task_name>_<圖層>.parquet`，例如 `historicalTyphoonFloodArea_polygons.parquet`。這次沒產出的舊 parquet 會刪除。`geoready` Volume 不存在時會自動建立。
 - **資料本身的狀況**：
   - `geoSensitiveArea` 的 zip 沒有 `.prj`。座標值 x≈13.39M、y≈2.64M 是 Web Mercator，所以設 `"crs": "EPSG:3857"`，換算後落在台南。若照 EPSG:3826 解讀，會落在太平洋上。
   - `historicalTyphoonFloodArea` 的 KML 用了 `xsi:schemaLocation`，卻沒宣告 `xmlns:xsi`，RustGIS 0.8 會拒讀，所以先補上宣告再讀。
   - `debrisCoverage` 的 `Address` 有 34 筆不是合法 UTF-8（`.cpg` 寫 UTF-8），讀進來會變成 U+FFFD，RustGIS 會在 log 印出 notice。
 - **Geocoding**（`giscovery_crawler/geocode.py`）：
   - API key 放在 secret scope `gis-scope` 的 `googlemaps-api-key`，由 job 參數 `secret_scope` / `secret_key` 指定。目前用的是 scope 而不是 UC secret，因為 `dbutils` 讀 UC secret 需要 serverless environment 4 以上。
-  - 結果存在快取表 `test.giscovery.geocode_cache`。快取只 append，同一個地址取最新一筆，查過的地址不會重查，`ZERO_RESULTS` 也算查過。
+  - 結果存在快取表 `gis.giscovery.geocode_cache`。快取只 append，同一個地址取最新一筆，查過的地址不會重查，`ZERO_RESULTS` 也算查過。
   - 每月（台北時間）最多呼叫 `geocode_monthly_limit` 次，預設 9,000；Google 每月免費額度是 10,000 次。超過的地址延後到下個月再查，這些列暫時不會出現在輸出。`medicalInstituteInfo` 約有 2.4 萬個不重複地址，大約要 3 個月才能補齊。
   - 限流：所有 worker 合計每秒最多 `geocode_max_qps` 次（預設 20）。遇到 `OVER_QUERY_LIMIT` 或 HTTP 429 會指數退避後重試同一個地址（最多 8 次），不會讓 run 失敗。限流錯誤不計費，也不寫進快取。
   - key 或帳戶層級的錯誤（`REQUEST_DENIED`、`OVER_DAILY_LIMIT` 等），或限流重試用完，會讓 run 失敗。失敗前已查到的結果仍會寫進快取。注意：serverless job 預設會自動重試失敗的 task，重試時一樣受每月上限保護。

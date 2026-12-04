@@ -10,7 +10,7 @@ include:
 variables:
   catalog:
     description: Unity Catalog catalog 名稱
-    default: test
+    default: gis
   giscovery_schema:
     description: giscovery 設定表與 Volume 所在的 schema
     default: giscovery
