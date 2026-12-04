@@ -12,8 +12,8 @@
 # MAGIC | 參數 | 說明 |
 # MAGIC |---|---|
 # MAGIC | `task_name` | 必填，對應 `crawlers/<task_name>.py` 與設定表的 `task_name` |
-# MAGIC | `config_table` | 設定表完整名稱，預設 `test.giscovery.crawler_config` |
-# MAGIC | `sink_catalog` / `sink_schema` / `sink_volume` | 輸出 Volume，預設 `test` / `giscovery` / `crawlersink` |
+# MAGIC | `config_table` | 設定表完整名稱，預設 `gis.giscovery.crawler_config` |
+# MAGIC | `sink_catalog` / `sink_schema` / `sink_volume` | 輸出 Volume，預設 `gis` / `giscovery` / `crawlersink` |
 # MAGIC | `repo_root` | repo 根目錄（bundle 部署時為 `${workspace.file_path}`），用來 import `common` |
 
 # COMMAND ----------

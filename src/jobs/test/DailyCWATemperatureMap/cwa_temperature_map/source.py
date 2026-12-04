@@ -15,10 +15,17 @@ def build_source_url(source_cfg: dict[str, Any], params: RunParams) -> str:
     )
 
 
-def build_dest_path(dest_cfg: dict[str, Any], params: RunParams) -> str:
-    """config.destination.file_name_template 可用的佔位符：{date}（依 file_date_format）、{hour}（整數）。"""
+def build_dest_path(dest_cfg: dict[str, Any], params: RunParams, catalog: str) -> str:
+    """組出 /Volumes/<catalog>/<schema>/<volume>/<sub_dir>/<檔名>。
+
+    catalog 由 job 參數傳入（databricks.yml 的 var.catalog），不寫在 config；其餘位置與檔名規則來自 config.destination。
+    file_name_template 可用的佔位符：{date}（依 file_date_format）、{hour}（整數）。
+    """
+    catalog = (catalog or "").strip()
+    if not catalog:
+        raise ValueError("catalog 不可為空（由 job 參數 catalog 傳入）")
     file_name = dest_cfg["file_name_template"].format(
         date=params.data_date.strftime(dest_cfg["file_date_format"]),
         hour=params.data_hour,
     )
-    return volume_path(dest_cfg["catalog"], dest_cfg["schema"], dest_cfg["volume"], dest_cfg["sub_dir"], file_name)
+    return volume_path(catalog, dest_cfg["schema"], dest_cfg["volume"], dest_cfg["sub_dir"], file_name)

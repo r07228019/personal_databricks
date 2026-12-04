@@ -13,7 +13,6 @@
     "expected_content_type": "image/jpeg"
   },
   "destination": {
-    "catalog": "test",
     "schema": "cwa_data",
     "volume": "data",
     "sub_dir": "temperature/temperature_map",

@@ -18,7 +18,7 @@
 # MAGIC
 # MAGIC | 參數 | 說明 |
 # MAGIC |---|---|
-# MAGIC | `catalog` / `schema` | 目的地，預設 `test` / `giscovery` |
+# MAGIC | `catalog` / `schema` | 目的地，預設 `gis` / `giscovery` |
 # MAGIC | `data_dir` | jsonl 所在目錄，空白 = 本 notebook 同目錄的 `data/` |
 
 # COMMAND ----------

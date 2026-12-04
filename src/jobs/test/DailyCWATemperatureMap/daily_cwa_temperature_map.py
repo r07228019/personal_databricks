@@ -16,8 +16,8 @@
 # MAGIC | `cwa_temperature_map.params` | 本目錄 | `data_date` / `data_hour` 解析與檢查 |
 # MAGIC | `cwa_temperature_map.source` | 本目錄 | 組 CWA URL 與目的地路徑 |
 # MAGIC
-# MAGIC 可抽換的設定（時區、預設日期與小時、URL template、Volume 位置、檔名規則、重試與檢查參數）都在同目錄的
-# MAGIC `config.json`。排程時間屬於 job 定義，不在 config 內。
+# MAGIC 可抽換的設定（時區、預設日期與小時、URL template、Volume 的 schema / volume / 子目錄、檔名規則、重試與檢查參數）都在同目錄的
+# MAGIC `config.json`。排程時間與 catalog 屬於 job 定義，不在 config 內（catalog 來自 `databricks.yml` 的 `var.catalog`，與其他 job 共用）。
 # MAGIC
 # MAGIC 參數（job parameter，由 job 定義傳入，notebook 不設預設值）：預設值的唯一來源是 config 的 `defaults`，job parameter 的預設都是空白。
 # MAGIC
@@ -26,6 +26,7 @@
 # MAGIC | `data_date` | `yyyy-MM-dd` 或 `today` | config `defaults.data_date`（目前 `today`） | `today` = config 時區的當天 |
 # MAGIC | `data_hour` | `0`～`23` 的整數 | config `defaults.data_hour`（目前 `13`） | |
 # MAGIC | `config_path` | 絕對路徑 | 本 notebook 同目錄的 `config.json` | |
+# MAGIC | `catalog` | UC catalog 名稱 | 不可空白，直接報錯 | 輸出 Volume 所在的 catalog；job 預設 `${var.catalog}` |
 # MAGIC | `repo_root` | 絕對路徑 | 由本 notebook 位置往上推四層 | repo 根目錄，用來 import `common`；bundle 部署時為 `${workspace.file_path}` |
 # MAGIC
 # MAGIC bundle 部署的位置是一般 workspace 資料夾（不是 Git folder），Databricks 只會自動把 notebook 所在目錄加進
@@ -89,7 +90,7 @@ params = parse_and_validate(
 
 # 3. 組出來源 URL 與目的地路徑
 src_url = build_source_url(cfg["source"], params)
-dest_path = build_dest_path(cfg["destination"], params)
+dest_path = build_dest_path(cfg["destination"], params, dbutils.widgets.get("catalog"))
 print(f"config={config_path}\ndata={params.data_date} {params.data_hour:02d}:00\nsrc={src_url}\ndest={dest_path}")
 
 # COMMAND ----------

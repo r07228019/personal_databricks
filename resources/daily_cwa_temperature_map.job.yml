@@ -22,6 +22,8 @@ resources:
           default: ""
         - name: config_path
           default: ""
+        - name: catalog
+          default: ${var.catalog}
         - name: repo_root
           default: ${workspace.file_path}
       tasks:
