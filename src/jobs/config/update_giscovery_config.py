@@ -20,6 +20,8 @@
 # MAGIC |---|---|
 # MAGIC | `catalog` / `schema` | 目的地，預設 `gis` / `giscovery` |
 # MAGIC | `data_dir` | jsonl 所在目錄，空白 = 本 notebook 同目錄的 `data/` |
+# MAGIC | `log_table` | 執行紀錄表，預設 `gis.log.giscovery_run_log`；這裡建立 schema、表與 view `v_giscovery_run_log_latest`（已存在則只補新版欄位） |
+# MAGIC | `repo_root` | repo 根目錄（bundle 部署時為 `${workspace.file_path}`），用來 import `common` |
 
 # COMMAND ----------
 
@@ -28,13 +30,17 @@ import sys
 
 # Parameters come from the job definition (resources/*.yml); read them with dbutils.widgets.get only.
 
+# Add this directory (config_sync) and the repo root (common) to sys.path; a bundle deploy is not a Git folder.
 _notebook_path = dbutils.notebook.entry_point.getDbutils().notebook().getContext().notebookPath().get()
 _notebook_dir = "/Workspace" + os.path.dirname(_notebook_path)
-if _notebook_dir not in sys.path:
-    sys.path.insert(0, _notebook_dir)
+_repo_root = dbutils.widgets.get("repo_root").strip() or os.path.abspath(os.path.join(_notebook_dir, "../../.."))
+for _p in (_notebook_dir, _repo_root):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 # COMMAND ----------
 
+from common.run_log import ensure_log_table, view_name
 from config_sync import TABLE_FILES, load_jsonl_rows, write_config_table
 
 catalog = dbutils.widgets.get("catalog").strip()
@@ -48,3 +54,10 @@ for table_name, file_name in TABLE_FILES.items():
     full_name = f"{catalog}.{schema}.{table_name}"
     write_config_table(spark, full_name, rows)
     print(f"* {full_name}: {len(rows)} row(s) written from {file_name}")
+
+# COMMAND ----------
+
+# Run log table for the crawler / ETL / geoNormalize notebooks (common/run_log.py); they only append to it
+log_table = dbutils.widgets.get("log_table").strip()
+ensure_log_table(spark, log_table)
+print(f"* run log ready: {log_table} (latest-status view: {view_name(log_table)})")

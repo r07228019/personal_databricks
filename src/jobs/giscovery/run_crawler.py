@@ -15,6 +15,9 @@
 # MAGIC | `config_table` | 設定表完整名稱，預設 `gis.giscovery.crawler_config` |
 # MAGIC | `sink_catalog` / `sink_schema` / `sink_volume` | 輸出 Volume，預設 `gis` / `giscovery` / `crawlersink` |
 # MAGIC | `repo_root` | repo 根目錄（bundle 部署時為 `${workspace.file_path}`），用來 import `common` |
+# MAGIC | `log_table` / `code_version` / `log_*` | 執行紀錄：log 表、部署的 git commit、job 範圍的 Databricks 上下文（task run id 等改從 notebook context 讀，見 `common/run_log.py`） |
+# MAGIC
+# MAGIC 每次執行會在 log 表寫兩筆（開始 RUNNING、結束 SUCCEEDED / FAILED），結束那筆含寫入的檔案與錯誤資訊。
 
 # COMMAND ----------
 
@@ -33,25 +36,46 @@ for _p in (_notebook_dir, _repo_root):
 
 # COMMAND ----------
 
+from common.run_log import notebook_logger
 from giscovery_crawler.config import load_task_config
 from giscovery_crawler.runner import run_crawler
 from giscovery_crawler.sink import VolumeSink
 
+JOB_PARAMS = ["task_name", "config_table", "sink_catalog", "sink_schema", "sink_volume"]
 task_name = dbutils.widgets.get("task_name").strip()
-if not task_name:
-    raise ValueError("task_name 不可為空")
+run_log = notebook_logger(spark, dbutils, stage="crawl", task_name=task_name or None, param_names=JOB_PARAMS).start()
+sink = None
 
-params = load_task_config(spark, dbutils.widgets.get("config_table"), task_name)
-sink = VolumeSink(
-    catalog=dbutils.widgets.get("sink_catalog"),
-    schema=dbutils.widgets.get("sink_schema"),
-    volume=dbutils.widgets.get("sink_volume"),
-    task_name=task_name,
-)
-print(f"task={task_name}\nparams={ {k: v for k, v in params.items() if k != 'browser_headers'} }\nsink={sink.base_dir}")
+
+def record_written_files():
+    """Log the files the crawler wrote, also when it fails halfway."""
+    if sink is None:
+        return
+    for w in sink.written:
+        run_log.add_file("output", w.path, size_bytes=w.size, action="overwritten" if w.overwritten else "written")
+    run_log.metric("files_written", len(sink.written))
+    run_log.metric("bytes_written", sum(w.size for w in sink.written))
 
 # COMMAND ----------
 
-result = run_crawler(task_name, params, sink, secrets=dbutils.secrets.get)
+try:
+    if not task_name:
+        raise ValueError("task_name 不可為空")
+    params = load_task_config(spark, dbutils.widgets.get("config_table"), task_name)
+    sink = VolumeSink(
+        catalog=dbutils.widgets.get("sink_catalog"),
+        schema=dbutils.widgets.get("sink_schema"),
+        volume=dbutils.widgets.get("sink_volume"),
+        task_name=task_name,
+    )
+    print(f"task={task_name}\nparams={ {k: v for k, v in params.items() if k != 'browser_headers'} }\nsink={sink.base_dir}")
+    run_crawler(task_name, params, sink, secrets=dbutils.secrets.get)
+except BaseException as e:
+    record_written_files()
+    run_log.finish(e)
+    raise
+
+record_written_files()
+run_log.finish()
 print(f"* Done. {len(sink.written)} file(s) written to {sink.base_dir}")
 dbutils.notebook.exit(sink.base_dir)
