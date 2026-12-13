@@ -8,10 +8,9 @@ from common.run_log import (
     LOG_COLUMNS,
     RunLogger,
     collect_params,
-    merge_tag_context,
+    context_from_attributes,
     missing_columns,
     parse_int,
-    read_context,
     table_ddl,
     to_record,
     truncate,
@@ -40,28 +39,64 @@ def test_truncate_keeps_short_and_marks_long():
     assert len(out) < 120 and "截斷" in out and "500" in out
 
 
-def test_read_context_parses_ints_and_tolerates_missing_or_unsubstituted():
-    ctx = read_context(_getter({
-        "log_job_id": "11", "log_job_name": "cathayATM", "log_job_run_id": "22",
-        "log_trigger_type": "{{job.trigger.type}}",
-    }))
-    assert ctx == {"job_id": 11, "job_name": "cathayATM", "job_run_id": 22, "trigger_type": None, "upstream_run_id": None}
+# Attributes as returned by safeToJson() on serverless (2026-12-13 probe, two-task run)
+PROBE_ATTRIBUTES = {
+    "jobName": "run_log_context_probe_multi", "multitaskParentRunId": "787561126923546", "jobType": "EPHEMERAL",
+    "idInJob": "691782513610341", "jobId": "575501599004091", "jobTriggerType": "manual",
+    "jobTaskType": "notebook", "runId": "691782513610341",
+}
 
 
-def test_merge_tag_context_fills_task_fields_and_keeps_job_params():
-    ctx = {"job_id": 11, "job_run_id": None, "trigger_type": "periodic"}
-    tags = {"jobId": "99", "multitaskParentRunId": "22", "runId": "33", "taskKey": "crawl", "attempt": "x"}
-    assert merge_tag_context(ctx, tags) == {
-        "job_id": 11, "job_run_id": 22, "trigger_type": "periodic", "task_run_id": 33, "task_key": "crawl", "attempt": None,
+def test_context_from_attributes_maps_job_and_task_runs():
+    ctx = context_from_attributes(PROBE_ATTRIBUTES, "1032809625054889")
+    assert ctx == {
+        "job_id": 575501599004091, "job_name": "run_log_context_probe_multi", "job_run_id": 787561126923546,
+        "task_run_id": 691782513610341, "task_key": None, "trigger_type": "manual", "upstream_run_id": 1032809625054889,
     }
-    assert merge_tag_context({}, {})["task_run_id"] is None
 
 
-def test_read_notebook_tags_tolerates_missing_context():
-    class NoContext:
-        notebook = None
+def test_context_from_attributes_tolerates_missing_context():
+    ctx = context_from_attributes({}, "")
+    assert set(ctx.values()) == {None}
+    assert context_from_attributes({"idInJob": "5"})["task_run_id"] == 5  # falls back when runId is missing
 
-    assert run_log.read_notebook_tags(NoContext()) == {}
+
+def _dbutils_with_context(ctx):
+    class Notebook:
+        def getContext(self):
+            return ctx
+
+    class Inner:
+        def notebook(self):
+            return Notebook()
+
+    class EntryPoint:
+        def getDbutils(self):
+            return Inner()
+
+    class NotebookUtils:
+        entry_point = EntryPoint()
+
+    class Dbutils:
+        notebook = NotebookUtils()
+
+    return Dbutils()
+
+
+def test_read_context_attributes_parses_safe_to_json_and_tolerates_errors():
+    import json
+
+    class Ctx:
+        def safeToJson(self):
+            return json.dumps({"attributes": PROBE_ATTRIBUTES})
+
+    class BlockedCtx:
+        def safeToJson(self):
+            raise RuntimeError("Py4JSecurityException: not whitelisted")
+
+    assert run_log.read_context_attributes(_dbutils_with_context(Ctx()))["multitaskParentRunId"] == "787561126923546"
+    assert run_log.read_context_attributes(_dbutils_with_context(BlockedCtx())) == {}
+    assert run_log.read_context_attributes(object()) == {}
 
 
 def test_collect_params_skips_missing_and_sensitive():
@@ -78,7 +113,7 @@ def test_ddl_covers_every_column_and_view_picks_latest_per_run():
     assert view_name("gis.log.giscovery_run_log") == "gis.log.v_giscovery_run_log_latest"
     v = view_ddl("gis.log.giscovery_run_log")
     assert "PARTITION BY run_key" in v and "FROM gis.log.giscovery_run_log" in v
-    assert "(event_type = 'END') DESC" in v
+    assert "(event_type = 'END') DESC" in v and "dense_rank() OVER (PARTITION BY job_run_id, stage" in v
 
 
 def test_missing_columns_only_reports_new_ones():
@@ -214,3 +249,9 @@ def test_rows_append_to_a_table_with_the_ddl_schema(spark):
               "('START', 'tie', 'RUNNING', TIMESTAMP'2026-01-01 00:00:00'), ('END', 'tie', 'FAILED', TIMESTAMP'2026-01-01 00:00:00')")
     tie = spark.sql("SELECT status FROM log.v_giscovery_run_log_latest WHERE run_key = 'tie'").collect()
     assert [r.status for r in tie] == ["FAILED"]
+    # attempt: a retried task run is the 2nd run of the same stage within the job run
+    spark.sql("INSERT INTO log.giscovery_run_log (event_type, run_key, stage, job_run_id, status, started_at, logged_at) VALUES "
+              "('END', 'a1', 'crawl', 9, 'FAILED', TIMESTAMP'2026-01-02 00:00:00', TIMESTAMP'2026-01-02 00:01:00'), "
+              "('END', 'a2', 'crawl', 9, 'SUCCEEDED', TIMESTAMP'2026-01-02 00:06:00', TIMESTAMP'2026-01-02 00:07:00')")
+    attempts = spark.sql("SELECT run_key, attempt FROM log.v_giscovery_run_log_latest WHERE job_run_id = 9 ORDER BY run_key").collect()
+    assert [(r.run_key, r.attempt) for r in attempts] == [("a1", 1), ("a2", 2)]

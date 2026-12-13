@@ -44,14 +44,6 @@ resources:
           default: ${var.giscovery_log_table}
         - name: code_version
           default: ${bundle.git.commit}
-        - name: log_job_id
-          default: "{{job.id}}"
-        - name: log_job_name
-          default: "{{job.name}}"
-        - name: log_job_run_id
-          default: "{{job.run_id}}"
-        - name: log_trigger_type
-          default: "{{job.trigger.type}}"
       tasks:
         - task_key: crawl
           environment_key: crawler

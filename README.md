@@ -131,20 +131,20 @@ Databricks 版新增的階段，原本 AWS 沒有。把各種格式的地理資�
 crawl、etl（含 copy）、geo 三支 notebook 每次執行都會寫進 `gis.log.giscovery_run_log`（`common/run_log.py`），`dailyCWATemperatureMap` 不在範圍內。
 
 - **兩筆一組、只 append**：開始寫一筆 `status=RUNNING`，結束在 `finally` 再寫一筆 `SUCCEEDED` / `FAILED`；兩筆的 `run_key` 相同。多個 run 同時寫也不會有 Delta 衝突。被取消、逾時的 run 若來不及寫結束那筆，只會留下 RUNNING（來得及的話記成 FAILED）。
-- **最新狀態**：`gis.log.v_giscovery_run_log_latest` 每個 `run_key` 只取一筆，有結束那筆就取結束那筆。
+- **最新狀態**：`gis.log.v_giscovery_run_log_latest` 每個 `run_key` 只取一筆，有結束那筆就取結束那筆，並算出 `attempt`。
 - **內容**：
-  - Databricks 上下文：`job_id`、`job_run_id`、`task_run_id`、`attempt`（第幾次執行，含重試）、`trigger_type`。
+  - Databricks 上下文：`job_id`、`job_name`、`job_run_id`、`task_run_id`、`trigger_type`；`attempt`（第幾次執行，含重試）只在 view 裡有值。
   - `pipeline_run_id`：觸發這批資料的爬蟲 job run id，同一批的 crawl / etl / geo 共用，用來串起整條資料流。
   - 時間：`started_at`、`ended_at`、`duration_sec`。
   - 資料量：`rows_in` / `rows_out`（ETL 前後筆數、geo 的輸入列數與輸出 feature 數），`files` 陣列記錄讀寫的每個檔（`role`：input / output / removed；`action`：read / written / overwritten / copied / unchanged / removed）。
   - `metrics`：各階段的計數，例如 crawl 的 `files_written`、copy 的 `files_copied` / `files_unchanged`、geo 的 `geocode_api_calls`、`geocode_cache_hits`、`geocode_deferred`、`geocode_rate_limited`、`rows_without_coordinates`。
   - 錯誤：`error_class`、`error_message`、`error_trace`（截斷）。
   - 追溯：`params`（job 參數，名稱含 secret / token / key 等的不記）、`code_version`（部署時的 git commit）、`notebook_path`。
-- **上下文怎麼帶進來**：
-  - job 範圍（`job_id`、`job_name`、`job_run_id`、`trigger_type`）：job 層參數 `log_*` 帶 [dynamic value references](https://docs.databricks.com/aws/en/jobs/dynamic-value-references)（`{{job.id}}`、`{{job.run_id}}` 等）。
-  - task 範圍（`task_run_id`、`task_key`、`attempt`）：執行時從 notebook context 的 tags 讀，取不到記 NULL。不用 task 層的 `base_parameters`，因為 [Databricks 不允許](https://docs.databricks.com/aws/en/dev-tools/bundles/job-parameters)同一個 job 同時有 job 層參數與 `base_parameters`，而 `{{task.*}}` 又不能放在 job 層參數。
-  - 爬蟲 job 觸發 `crawlerEtl` / `geoNormalize` 時另帶 `upstream_run_id: "{{job.run_id}}"`。
-  - 爬蟲 job 的這些參數由 `gen_crawler_jobs.py` 產生，新增爬蟲不用另外處理。
+- **上下文怎麼取得**：
+  - `job_id`、`job_name`、`job_run_id`、`task_run_id`、`trigger_type`：notebook 執行時從 notebook context 的 `safeToJson()` 讀（`common/run_log.py` 的 `read_context_attributes`）。`trigger_type` 是 context 的原始值，例如手動執行為 `manual`。
+  - `attempt`：context 沒有，由 view 依同一個 job run、同一階段內的執行順序算出（表內為 NULL）。`task_key` 也拿不到，看 `stage` 即可。
+  - `pipeline_run_id`：爬蟲 job 觸發 `crawlerEtl` / `geoNormalize` 時帶 `upstream_run_id: "{{job.run_id}}"`；爬蟲 job 本身用自己的 job run id。這段由 `gen_crawler_jobs.py` 產生，新增爬蟲不用另外處理。
+  - 為什麼不用 job 參數帶上下文（2026-12-13 實測）：Run Job task 會把父 job 的參數傳給子 job 的同名參數，子 job 的 `{{job.id}}` 等會被父 job 的值蓋掉；task 層的 `base_parameters` 又[不能和 job 層參數並存](https://docs.databricks.com/aws/en/dev-tools/bundles/job-parameters)；serverless 上 context 的 `toJson()` / `tags()` 不在白名單，只有 `safeToJson()` 可用。
 - **不會讓 job 失敗**：log 是輔助用途，寫入失敗或參數缺少都只印 warning、欄位記 NULL，不會蓋掉 job 本身的錯誤。
 - **建表**：`updateGiscoveryConfig`（每次部署都會跑）建立 schema、表與 view；表已存在時只補上新版新增的欄位。表名由 `databricks.yml` 的 `giscovery_log_table` 變數決定。
 - **限制**：notebook 根本沒執行到的情況（排隊中被取消、環境安裝失敗、notebook 開始前就逾時）不會有紀錄，要查 `system.lakeflow.job_task_run_timeline`。
