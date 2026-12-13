@@ -22,6 +22,10 @@
 # MAGIC | `catalog` / `schema` | 輸入與輸出 Volume 所在位置，預設 `gis` / `giscovery` |
 # MAGIC | `source_volume` / `output_volume` | 預設 `crawlersink` / `etldestined` |
 # MAGIC | `repo_root` | repo 根目錄（bundle 部署時為 `${workspace.file_path}`），用來 import `common` |
+# MAGIC | `upstream_run_id` | 觸發這次執行的爬蟲 job run id（爬蟲 job 帶 `{{job.run_id}}`），寫進 log 表的 `pipeline_run_id`；手動執行留空 |
+# MAGIC | `log_table` / `code_version` / `log_*` | 執行紀錄：log 表、部署的 git commit、job 範圍的 Databricks 上下文（task run id 等改從 notebook context 讀，見 `common/run_log.py`） |
+# MAGIC
+# MAGIC 每次執行會在 log 表寫兩筆（開始 RUNNING、結束 SUCCEEDED / FAILED），結束那筆含讀寫的檔案、筆數、指標與錯誤資訊。
 
 # COMMAND ----------
 
@@ -41,53 +45,83 @@ for _p in (_notebook_dir, _repo_root):
 
 # COMMAND ----------
 
+from common.run_log import notebook_logger
 from common.storage import volume_path, write_bytes
 from giscovery_crawler.config import load_task_config
-from giscovery_crawler.etl import apply_etl, build_read_options, spark_readable_input, to_csv_bytes
-from giscovery_crawler.passthrough import copy_task_files
+from giscovery_crawler.etl import apply_etl, build_read_options, spark_readable_input, to_csv_bytes_with_rows
+from giscovery_crawler.passthrough import copy_task_files, list_source_files
 
+JOB_PARAMS = [
+    "task_name", "input_path", "crawler_config_table", "etl_config_table",
+    "catalog", "schema", "source_volume", "output_volume", "upstream_run_id",
+]
 task_name = dbutils.widgets.get("task_name").strip()
-if not task_name:
-    raise ValueError("task_name 不可為空")
-catalog = dbutils.widgets.get("catalog").strip()
-schema = dbutils.widgets.get("schema").strip()
-input_path = dbutils.widgets.get("input_path").strip()
-source_dir = volume_path(catalog, schema, dbutils.widgets.get("source_volume"), task_name)
-output_dir = volume_path(catalog, schema, dbutils.widgets.get("output_volume"), task_name)
+run_log = notebook_logger(spark, dbutils, stage="etl", task_name=task_name or None, param_names=JOB_PARAMS).start()
 
-crawler_cfg = load_task_config(spark, dbutils.widgets.get("crawler_config_table"), task_name)
-# Same rule as the glue-trigger Lambda: only the string "true" (case-insensitive) runs ETL
-run_etl = str(crawler_cfg.get("to_etl", "false")).lower() == "true"
-print(f"task={task_name} to_etl={crawler_cfg.get('to_etl')!r} -> {'ETL' if run_etl else 'copy'}")
 
-# COMMAND ----------
-
-if not run_etl:
-    # Copy the crawler output unchanged (Lambda copy_file); an explicit input_path copies just that file
-    if input_path:
-        copied = copy_task_files(os.path.dirname(input_path), output_dir, [os.path.basename(input_path)])
-    else:
-        copied = copy_task_files(source_dir, output_dir)
+def run_copy(input_path: str, source_dir: str, output_dir: str) -> str:
+    """Copy the crawler output unchanged (Lambda copy_file); an explicit input_path copies just that file."""
+    src_dir = os.path.dirname(input_path) if input_path else source_dir
+    names = [os.path.basename(input_path)] if input_path else list_source_files(src_dir)
+    copied = {os.path.basename(r.path) for r in copy_task_files(src_dir, output_dir, names)}
+    for name in names:
+        src, dst = os.path.join(src_dir, name), os.path.join(output_dir, name)
+        run_log.add_file("input", src, size_bytes=os.path.getsize(src), action="read")
+        run_log.add_file("output", dst, size_bytes=os.path.getsize(dst), action="copied" if name in copied else "unchanged")
+    run_log.metric("files_copied", len(copied))
+    run_log.metric("files_unchanged", len(names) - len(copied))
     print(f"* Done. {len(copied)} file(s) copied to {output_dir}")
-    dbutils.notebook.exit(output_dir)
+    return output_dir
+
+
+def run_transform(input_path: str, source_dir: str, output_dir: str, crawler_cfg: dict) -> str:
+    etl_cfg = load_task_config(spark, dbutils.widgets.get("etl_config_table"), task_name)
+    input_path = input_path or os.path.join(source_dir, f"{task_name}.{crawler_cfg['file_format']}")
+    output_path = os.path.join(output_dir, os.path.basename(input_path))
+    file_encoding = crawler_cfg.get("file_encoding")
+    print(f"input={input_path} (encoding={file_encoding})\noutput={output_path}\netl_config={etl_cfg}")
+    run_log.add_file("input", input_path, size_bytes=os.path.getsize(input_path), action="read")
+
+    # Non-Spark charsets (e.g. big5) are transcoded to a temp UTF-8 file next to the output; it is removed on exit,
+    # so the lazy DataFrame must be fully materialized inside the with block.
+    with spark_readable_input(input_path, file_encoding, output_dir) as (read_path, spark_encoding):
+        read_options = build_read_options(etl_cfg, spark_encoding)
+        print(f"read_options={read_options}")
+        df = spark.read.options(**read_options).csv(read_path)
+        print(f"Read {read_path} done, columns={df.columns}")
+        run_log.set(rows_in=df.count())
+        content, rows_out = to_csv_bytes_with_rows(apply_etl(df, etl_cfg))
+
+    result = write_bytes(output_path, content, overwrite=True)
+    run_log.set(rows_out=rows_out)
+    run_log.add_file("output", result.path, size_bytes=result.size, rows=rows_out,
+                     action="overwritten" if result.overwritten else "written")
+    print(f"* {'overwrote' if result.overwritten else 'saved'} {result.size:,} bytes ({rows_out:,} rows) -> {result.path}")
+    return result.path
 
 # COMMAND ----------
 
-etl_cfg = load_task_config(spark, dbutils.widgets.get("etl_config_table"), task_name)
-input_path = input_path or os.path.join(source_dir, f"{task_name}.{crawler_cfg['file_format']}")
-output_path = os.path.join(output_dir, os.path.basename(input_path))
-file_encoding = crawler_cfg.get("file_encoding")
-print(f"input={input_path} (encoding={file_encoding})\noutput={output_path}\netl_config={etl_cfg}")
+try:
+    if not task_name:
+        raise ValueError("task_name 不可為空")
+    catalog = dbutils.widgets.get("catalog").strip()
+    schema = dbutils.widgets.get("schema").strip()
+    input_path = dbutils.widgets.get("input_path").strip()
+    source_dir = volume_path(catalog, schema, dbutils.widgets.get("source_volume"), task_name)
+    output_dir = volume_path(catalog, schema, dbutils.widgets.get("output_volume"), task_name)
 
-# Non-Spark charsets (e.g. big5) are transcoded to a temp UTF-8 file next to the output; it is removed on exit,
-# so the lazy DataFrame must be fully materialized (to_csv_bytes) inside the with block.
-with spark_readable_input(input_path, file_encoding, output_dir) as (read_path, spark_encoding):
-    read_options = build_read_options(etl_cfg, spark_encoding)
-    print(f"read_options={read_options}")
-    df = spark.read.options(**read_options).csv(read_path)
-    print(f"Read {read_path} done, columns={df.columns}")
-    content = to_csv_bytes(apply_etl(df, etl_cfg))
+    crawler_cfg = load_task_config(spark, dbutils.widgets.get("crawler_config_table"), task_name)
+    # Same rule as the glue-trigger Lambda: only the string "true" (case-insensitive) runs ETL
+    do_etl = str(crawler_cfg.get("to_etl", "false")).lower() == "true"
+    run_log.set(mode="transform" if do_etl else "copy")
+    print(f"task={task_name} to_etl={crawler_cfg.get('to_etl')!r} -> {'ETL' if do_etl else 'copy'}")
+    if do_etl:
+        exit_value = run_transform(input_path, source_dir, output_dir, crawler_cfg)
+    else:
+        exit_value = run_copy(input_path, source_dir, output_dir)
+except BaseException as e:
+    run_log.finish(e)
+    raise
 
-result = write_bytes(output_path, content, overwrite=True)
-print(f"* {'overwrote' if result.overwritten else 'saved'} {result.size:,} bytes -> {result.path}")
-dbutils.notebook.exit(result.path)
+run_log.finish()
+dbutils.notebook.exit(exit_value)

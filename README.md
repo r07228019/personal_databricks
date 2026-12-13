@@ -10,7 +10,7 @@
 | giscovery | `<task_name>` × 13（如 `cathayATM`、`debrisCoverage`） | 從 [app-aws-crawler](https://dev.azure.com/cfhclouddevops/D.tech-GIS2.0/_git/app-aws-crawler) 移植的 13 支爬蟲，各自排程、各自一個 job，下載檔案到 UC Volume |
 | giscovery | `crawlerEtl` | 爬蟲的後處理（移植自原本的 glue-trigger Lambda 與 Glue job），每支爬蟲 job 爬完後觸發，可多個 run 並行：`to_etl=true` 做 ETL，其餘原封不動複製到 etldestined |
 | giscovery | `geoNormalize` | 地理標準化層：crawlerEtl 完成後觸發，用 [RustGIS](https://github.com/opengeos/RustGIS) 把 etldestined 的地理資料轉成 EPSG:4326 GeoParquet 到 geoready；只有地址的資料以 Google Geocoding 轉座標 |
-| config | `updateGiscoveryConfig` | 把 jsonl 設定檔同步到 Delta table（取代原本的 DynamoDB），無排程；GitHub Actions 部署完會自動執行，也可手動執行 |
+| config | `updateGiscoveryConfig` | 把 jsonl 設定檔同步到 Delta table（取代原本的 DynamoDB），並建立執行紀錄表 `gis.log.giscovery_run_log`；無排程，GitHub Actions 部署完會自動執行，也可手動執行 |
 
 Job 命名一律用 lowerCamelCase、不加專案前綴（爬蟲 job 直接沿用 `task_name`，例如 `CWB`）；專案與類型用 tags 區分：
 
@@ -31,7 +31,7 @@ Job 命名一律用 lowerCamelCase、不加專案前綴（爬蟲 job 直接沿�
 │   ├── geo_normalize.job.yml        # 共用的地理標準化 job（geoNormalize）
 │   ├── update_giscovery_config.job.yml
 │   └── giscovery/<task_name>.job.yml   # 13 個爬蟲 job，由 scripts/gen_crawler_jobs.py 產生
-├── common/                          # 跨 job 共用模組（config 讀取、HTTP 重試、Volume 寫檔）
+├── common/                          # 跨 job 共用模組（config 讀取、HTTP 重試、Volume 寫檔、執行紀錄 run_log）
 ├── src/jobs/
 │   ├── test/DailyCWATemperatureMap/ # CWA 溫度圖 job（notebook + config.json + 專屬套件；catalog 由 job 參數傳入）
 │   ├── giscovery/
@@ -125,6 +125,45 @@ Databricks 版新增的階段，原本 AWS 沒有。把各種格式的地理資�
   - key 或帳戶層級的錯誤（`REQUEST_DENIED`、`OVER_DAILY_LIMIT` 等），或限流重試用完，會讓 run 失敗。失敗前已查到的結果仍會寫進快取。注意：serverless job 預設會自動重試失敗的 task，重試時一樣受每月上限保護。
 - **環境**：serverless environment 3（Python 3.12，`rustgis` 需要 3.12 以上），相依 `rustgis==0.8.0`、`odfpy==1.4.1`（讀 ODS 用）。
 - **手動執行**：`databricks bundle run geoNormalize -t prod -p personal --params task_name=cathayATM`。
+
+### 執行紀錄（log 表）
+
+crawl、etl（含 copy）、geo 三支 notebook 每次執行都會寫進 `gis.log.giscovery_run_log`（`common/run_log.py`），`dailyCWATemperatureMap` 不在範圍內。
+
+- **兩筆一組、只 append**：開始寫一筆 `status=RUNNING`，結束在 `finally` 再寫一筆 `SUCCEEDED` / `FAILED`；兩筆的 `run_key` 相同。多個 run 同時寫也不會有 Delta 衝突。被取消、逾時的 run 若來不及寫結束那筆，只會留下 RUNNING（來得及的話記成 FAILED）。
+- **最新狀態**：`gis.log.v_giscovery_run_log_latest` 每個 `run_key` 只取一筆，有結束那筆就取結束那筆。
+- **內容**：
+  - Databricks 上下文：`job_id`、`job_run_id`、`task_run_id`、`attempt`（第幾次執行，含重試）、`trigger_type`。
+  - `pipeline_run_id`：觸發這批資料的爬蟲 job run id，同一批的 crawl / etl / geo 共用，用來串起整條資料流。
+  - 時間：`started_at`、`ended_at`、`duration_sec`。
+  - 資料量：`rows_in` / `rows_out`（ETL 前後筆數、geo 的輸入列數與輸出 feature 數），`files` 陣列記錄讀寫的每個檔（`role`：input / output / removed；`action`：read / written / overwritten / copied / unchanged / removed）。
+  - `metrics`：各階段的計數，例如 crawl 的 `files_written`、copy 的 `files_copied` / `files_unchanged`、geo 的 `geocode_api_calls`、`geocode_cache_hits`、`geocode_deferred`、`geocode_rate_limited`、`rows_without_coordinates`。
+  - 錯誤：`error_class`、`error_message`、`error_trace`（截斷）。
+  - 追溯：`params`（job 參數，名稱含 secret / token / key 等的不記）、`code_version`（部署時的 git commit）、`notebook_path`。
+- **上下文怎麼帶進來**：
+  - job 範圍（`job_id`、`job_name`、`job_run_id`、`trigger_type`）：job 層參數 `log_*` 帶 [dynamic value references](https://docs.databricks.com/aws/en/jobs/dynamic-value-references)（`{{job.id}}`、`{{job.run_id}}` 等）。
+  - task 範圍（`task_run_id`、`task_key`、`attempt`）：執行時從 notebook context 的 tags 讀，取不到記 NULL。不用 task 層的 `base_parameters`，因為 [Databricks 不允許](https://docs.databricks.com/aws/en/dev-tools/bundles/job-parameters)同一個 job 同時有 job 層參數與 `base_parameters`，而 `{{task.*}}` 又不能放在 job 層參數。
+  - 爬蟲 job 觸發 `crawlerEtl` / `geoNormalize` 時另帶 `upstream_run_id: "{{job.run_id}}"`。
+  - 爬蟲 job 的這些參數由 `gen_crawler_jobs.py` 產生，新增爬蟲不用另外處理。
+- **不會讓 job 失敗**：log 是輔助用途，寫入失敗或參數缺少都只印 warning、欄位記 NULL，不會蓋掉 job 本身的錯誤。
+- **建表**：`updateGiscoveryConfig`（每次部署都會跑）建立 schema、表與 view；表已存在時只補上新版新增的欄位。表名由 `databricks.yml` 的 `giscovery_log_table` 變數決定。
+- **限制**：notebook 根本沒執行到的情況（排隊中被取消、環境安裝失敗、notebook 開始前就逾時）不會有紀錄，要查 `system.lakeflow.job_task_run_timeline`。
+
+常用查詢：
+
+```sql
+-- 最近 7 天每支 task 的執行結果
+SELECT task_name, stage, mode, status, started_at, duration_sec, rows_in, rows_out, error_class
+FROM gis.log.v_giscovery_run_log_latest
+WHERE started_at >= current_timestamp() - INTERVAL 7 DAYS
+ORDER BY started_at DESC;
+
+-- 同一批資料的 crawl → etl → geo
+SELECT stage, status, rows_in, rows_out, metrics, error_message
+FROM gis.log.v_giscovery_run_log_latest
+WHERE pipeline_run_id = <爬蟲 job run id>
+ORDER BY started_at;
+```
 
 ### 排程
 

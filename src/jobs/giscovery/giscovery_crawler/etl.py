@@ -151,6 +151,12 @@ def apply_etl(df, etl_config: dict[str, Any]):
     return df
 
 
+def to_csv_bytes_with_rows(df) -> tuple[bytes, int]:
+    """把（小量的）Spark DataFrame 轉成含表頭的 UTF-8 CSV，一併回傳資料筆數（給執行紀錄用）。"""
+    pdf = df.toPandas()
+    return pdf.to_csv(index=False).encode("utf-8"), len(pdf)
+
+
 def to_csv_bytes(df) -> bytes:
     """把（小量的）Spark DataFrame 轉成含表頭的 UTF-8 CSV。"""
-    return df.toPandas().to_csv(index=False).encode("utf-8")
+    return to_csv_bytes_with_rows(df)[0]

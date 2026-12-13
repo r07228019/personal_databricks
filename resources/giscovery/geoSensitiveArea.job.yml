@@ -40,6 +40,18 @@ resources:
           default: ${var.crawlersink_volume}
         - name: repo_root
           default: ${workspace.file_path}
+        - name: log_table
+          default: ${var.giscovery_log_table}
+        - name: code_version
+          default: ${bundle.git.commit}
+        - name: log_job_id
+          default: "{{job.id}}"
+        - name: log_job_name
+          default: "{{job.name}}"
+        - name: log_job_run_id
+          default: "{{job.run_id}}"
+        - name: log_trigger_type
+          default: "{{job.trigger.type}}"
       tasks:
         - task_key: crawl
           environment_key: crawler
@@ -55,6 +67,7 @@ resources:
             job_id: ${resources.jobs.crawlerEtl.id}
             job_parameters:
               task_name: geoSensitiveArea
+              upstream_run_id: "{{job.run_id}}"
         - task_key: geo
           depends_on:
             - task_key: etl
@@ -62,3 +75,4 @@ resources:
             job_id: ${resources.jobs.geoNormalize.id}
             job_parameters:
               task_name: geoSensitiveArea
+              upstream_run_id: "{{job.run_id}}"

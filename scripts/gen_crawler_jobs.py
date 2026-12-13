@@ -11,6 +11,8 @@
 - 每支都有 etl task：crawl 成功後以 Run Job task 觸發共用的 crawlerEtl job（只帶 task_name），
   由 crawlerEtl 依 to_etl 決定做 ETL 或原封不動複製到 etldestined，取代原本 S3 事件 → glue-trigger Lambda 的串接
 - cfh-gis20-geo-config.jsonl 有列的 task 再加一個 geo task：etl 成功後觸發 geoNormalize，轉成 EPSG:4326 GeoParquet
+- 執行紀錄（common/run_log.py）：每支 job 都帶 log_table / code_version 與 job 範圍的上下文參數（dynamic value
+  references），etl / geo task 另帶 upstream_run_id={{job.run_id}} 串起同一批資料
 - PAUSED_TASKS 裡的 task 不論 jsonl 怎麼寫都 PAUSED，暫停原因會一併寫進 job 的 description
   （目前在 Databricks 上跑不起來的三支：CWB、potentialWindField、soilLiquefaction）
 """
@@ -46,6 +48,15 @@ PAUSED_TASKS = {
         "目錄檔來源 www.gsmma.gov.tw 對 Databricks serverless（AWS us-east-2）的連線回 HTTP 403，"
         "從台灣 IP 可正常下載；另外 51 個 GeoJSON 在 www.geologycloud.tw，連續下載疑似會被限流（未證實）"
     ),
+}
+# Job-scoped dynamic value references for the run log (common/run_log.CONTEXT_PARAMS), as job parameters.
+# Task-level base_parameters are not an option: a job cannot have both job parameters and base_parameters.
+# Task-scoped values (task run id, attempt) are read from the notebook context instead.
+LOG_CONTEXT_PARAMS = {
+    "log_job_id": "{{job.id}}",
+    "log_job_name": "{{job.name}}",
+    "log_job_run_id": "{{job.run_id}}",
+    "log_trigger_type": "{{job.trigger.type}}",
 }
 HEADER = (
     "# 由 scripts/gen_crawler_jobs.py 依 src/jobs/config/data/cfh-gis20-ddb-crawler-config.jsonl 自動產生，\n"
@@ -123,6 +134,11 @@ def render_job(task: dict, geo_enabled: bool = False) -> str:
         "          default: ${var.crawlersink_volume}",
         "        - name: repo_root",
         "          default: ${workspace.file_path}",
+        "        - name: log_table",
+        "          default: ${var.giscovery_log_table}",
+        "        - name: code_version",
+        "          default: ${bundle.git.commit}",
+        *[line for k, v in LOG_CONTEXT_PARAMS.items() for line in (f"        - name: {k}", f'          default: "{v}"')],
         "      tasks:",
         "        - task_key: crawl",
         "          environment_key: crawler",
@@ -139,6 +155,8 @@ def render_job(task: dict, geo_enabled: bool = False) -> str:
         f"            job_id: ${{resources.jobs.{ETL_JOB_KEY}.id}}",
         "            job_parameters:",
         f"              task_name: {name}",
+        # Links the child runs to this crawler run in the run log (pipeline_run_id)
+        '              upstream_run_id: "{{job.run_id}}"',
     ]
     if geo_enabled:
         # Normalize the etldestined output to EPSG:4326 GeoParquet (tasks listed in the geo config jsonl)
@@ -150,6 +168,7 @@ def render_job(task: dict, geo_enabled: bool = False) -> str:
             f"            job_id: ${{resources.jobs.{GEO_JOB_KEY}.id}}",
             "            job_parameters:",
             f"              task_name: {name}",
+            '              upstream_run_id: "{{job.run_id}}"',
         ]
     lines.append("")
     return "\n".join(lines)
