@@ -7,12 +7,13 @@ v_<表名>_latest view 取每個 run_key 的最新一筆（有 END 就取 END）
 寫 log 是輔助用途，任何寫入錯誤只印 warning，不會讓 job 失敗，也不會蓋掉 job 本身的錯誤。
 表與 view 由 updateGiscoveryConfig（每次部署都會跑）以 ensure_log_table 建立，logger 只負責 append。
 
-Databricks 上下文分兩個來源，取不到的一律記為 NULL：
-    - job 範圍（job_id / job_name / job_run_id / trigger_type）：job 層參數帶 dynamic value references
-      （{{job.run_id}} 等），見 CONTEXT_PARAMS。task 層的 base_parameters 不能用：Databricks 不允許同一個
-      job 同時有 job 層 parameters 與 task 層 base_parameters，而 {{task.*}} 又不能放在 job 層參數。
-    - task 範圍（task_run_id / task_key / attempt）：執行時從 notebook context 的 tags 讀，見 read_notebook_tags。
-      這些 tag 沒有正式文件，所以只做 best-effort。
+Databricks 上下文（job_id / job_name / job_run_id / task_run_id / trigger_type）在執行時從 notebook context
+的 safeToJson() 讀，見 read_context_attributes；取不到的一律記為 NULL。不用 job 參數帶，原因（2026-12-13 實測）：
+    - Run Job task 會把父 job 的參數傳給子 job 的同名參數，子 job 的 {{job.id}} 等會被父 job 的值蓋掉。
+    - task 層的 base_parameters 不能和 job 層參數並存，而 {{task.*}} 又不能放在 job 層參數。
+    - serverless 上 context 的 toJson() / tags() 不在白名單，只有 safeToJson() 可用。
+task_key 與第幾次執行（attempt）context 裡沒有：attempt 由 view 依同一個 job run 內的執行順序算出。
+唯一靠參數帶的是 upstream_run_id：爬蟲 job 觸發子 job 時明確帶 {{job.run_id}}，用來串起同一批資料。
 """
 
 import json
@@ -38,9 +39,9 @@ LOG_COLUMNS: list[tuple[str, str, str]] = [
     ("job_id", "BIGINT", "Databricks job id"),
     ("job_name", "STRING", "Databricks job 名稱"),
     ("job_run_id", "BIGINT", "Databricks job run id"),
-    ("task_key", "STRING", "job 內的 task key"),
+    ("task_key", "STRING", "job 內的 task key（serverless 的 notebook context 沒有，通常為 NULL；看 stage 即可）"),
     ("task_run_id", "BIGINT", "Databricks task run id"),
-    ("attempt", "INT", "這個 task 第幾次執行（含重試與 repair）"),
+    ("attempt", "INT", "第幾次執行（含重試與 repair）；表內為 NULL，由 v_*_latest view 依同一個 job run 內的執行順序算出"),
     ("trigger_type", "STRING", "觸發方式：periodic / one_time / run_job_task 等"),
     ("status", "STRING", "RUNNING / SUCCEEDED / FAILED"),
     ("started_at", "TIMESTAMP", "task 開始時間"),
@@ -65,22 +66,15 @@ COLUMN_NAMES = [c[0] for c in LOG_COLUMNS]
 SPARK_SCHEMA_DDL = ", ".join(f"`{name}` {dtype}" for name, dtype, _ in LOG_COLUMNS)
 FILE_FIELDS = ("role", "path", "size_bytes", "rows", "action")
 
-# Job parameter name -> context field. Values are dynamic value references set in the job definitions.
-CONTEXT_PARAMS = {
-    "log_job_id": "job_id",
-    "log_job_name": "job_name",
-    "log_job_run_id": "job_run_id",
-    "log_trigger_type": "trigger_type",
-    "upstream_run_id": "upstream_run_id",
-}
-# Notebook context tag -> context field (tags are undocumented; the first tag present wins).
-# In a multi-task job run, runId is the task run and multitaskParentRunId is the job run.
-CONTEXT_TAGS = {
-    "task_run_id": ("runId", "taskRunId"),
-    "task_key": ("taskKey",),
-    "attempt": ("taskExecutionCount", "attempt", "taskAttempt"),
+# Context field -> notebook context attributes from safeToJson() (first present wins). Verified on serverless
+# for one- and two-task runs: multitaskParentRunId is the job run, runId / idInJob is this task's run.
+CONTEXT_ATTRIBUTES = {
     "job_id": ("jobId",),
-    "job_run_id": ("multitaskParentRunId", "jobRunId"),
+    "job_name": ("jobName",),
+    "job_run_id": ("multitaskParentRunId",),
+    "task_run_id": ("runId", "idInJob", "currentRunId"),
+    "task_key": ("taskKey",),
+    "trigger_type": ("jobTriggerType",),
 }
 INT_CONTEXT_FIELDS = {"job_id", "job_run_id", "task_run_id", "attempt", "upstream_run_id"}
 SENSITIVE_PARAM_PATTERN = re.compile(r"secret|token|password|passwd|credential|api_?key", re.IGNORECASE)
@@ -116,37 +110,24 @@ def read_param(get: Callable[[str], str], name: str) -> str | None:
     return value.strip() if isinstance(value, str) else value
 
 
-def read_context(get: Callable[[str], str]) -> dict[str, Any]:
-    """從 job 參數讀 Databricks 上下文；缺少或沒被替換的值記為 None。"""
-    ctx: dict[str, Any] = {}
-    for param, key in CONTEXT_PARAMS.items():
-        raw = read_param(get, param)
-        if key in INT_CONTEXT_FIELDS:
-            ctx[key] = parse_int(raw)
-        else:
-            ctx[key] = raw if raw and not (raw.startswith("{{") and raw.endswith("}}")) else None
-    return ctx
-
-
-def read_notebook_tags(dbutils) -> dict[str, str]:
-    """notebook context 的 tags（jobId / runId / taskKey ...）；不在 job 裡或 API 不同時回傳空 dict。"""
+def read_context_attributes(dbutils) -> dict[str, str]:
+    """notebook context 的 attributes（safeToJson）；不在 job 裡或 API 不同時回傳空 dict。"""
     try:
         ctx = dbutils.notebook.entry_point.getDbutils().notebook().getContext()
-        tags = json.loads(ctx.toJson()).get("tags") or {}
-        return {str(k): str(v) for k, v in tags.items()}
+        attributes = json.loads(ctx.safeToJson()).get("attributes") or {}
+        return {str(k): str(v) for k, v in attributes.items()}
     except Exception:
         return {}
 
 
-def merge_tag_context(ctx: dict[str, Any], tags: dict[str, str]) -> dict[str, Any]:
-    """用 notebook tags 補上 ctx 缺的欄位（job 參數有值的優先）。"""
-    merged = dict(ctx)
-    for key, tag_names in CONTEXT_TAGS.items():
-        if merged.get(key) is not None:
-            continue
-        raw = next((tags[t] for t in tag_names if tags.get(t)), None)
-        merged[key] = parse_int(raw) if key in INT_CONTEXT_FIELDS else raw
-    return merged
+def context_from_attributes(attributes: dict[str, str], upstream_run_id: str | None = None) -> dict[str, Any]:
+    """attributes → log 欄位用的上下文；取不到的記為 None。"""
+    ctx: dict[str, Any] = {}
+    for key, names in CONTEXT_ATTRIBUTES.items():
+        raw = next((attributes[n] for n in names if attributes.get(n)), None)
+        ctx[key] = parse_int(raw) if key in INT_CONTEXT_FIELDS else raw
+    ctx["upstream_run_id"] = parse_int(upstream_run_id)
+    return ctx
 
 
 def collect_params(get: Callable[[str], str], names: Iterable[str]) -> dict[str, str]:
@@ -189,8 +170,12 @@ def view_name(table: str) -> str:
 def view_ddl(table: str) -> str:
     return (
         f"CREATE OR REPLACE VIEW {view_name(table)}\n"
-        "COMMENT '每個 task run（run_key）只取最新一筆；status 仍是 RUNNING 且久未結束，代表被取消、逾時或還在跑'\n"
-        "AS SELECT * EXCEPT (_rn) FROM (\n"
+        "COMMENT '每個 task run（run_key）只取一筆，有 END 就取 END；attempt 為同一個 job run、同一階段內的第幾次執行（含重試與 repair）'\n"
+        "AS SELECT * EXCEPT (_rn, attempt),\n"
+        # The notebook context has no attempt number: count task runs of the same stage within one job run
+        "  coalesce(attempt, CASE WHEN job_run_id IS NOT NULL THEN\n"
+        "    dense_rank() OVER (PARTITION BY job_run_id, stage ORDER BY started_at) END) AS attempt\n"
+        "FROM (\n"
         # END always wins over START, whatever the timestamps
         f"  SELECT *, row_number() OVER (PARTITION BY run_key ORDER BY (event_type = 'END') DESC, logged_at DESC) AS _rn FROM {table}\n"
         ") WHERE _rn = 1"
@@ -330,7 +315,7 @@ def notebook_logger(spark, dbutils, *, stage: str, task_name: str | None, param_
         project=project,
         stage=stage,
         task_name=task_name,
-        context=merge_tag_context(read_context(get), read_notebook_tags(dbutils)),
+        context=context_from_attributes(read_context_attributes(dbutils), read_param(get, "upstream_run_id")),
         params=collect_params(get, param_names),
         code_version=read_param(get, "code_version") or None,
         notebook_path=notebook_path,

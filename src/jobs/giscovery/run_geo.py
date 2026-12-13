@@ -26,7 +26,7 @@
 # MAGIC | `secret_scope` / `secret_key` | Google API key 所在的 secret，預設 `gis-scope` / `googlemaps-api-key` |
 # MAGIC | `repo_root` | repo 根目錄（bundle 部署時為 `${workspace.file_path}`），用來 import `common` |
 # MAGIC | `upstream_run_id` | 觸發這次執行的爬蟲 job run id（爬蟲 job 帶 `{{job.run_id}}`），寫進 log 表的 `pipeline_run_id`；手動執行留空 |
-# MAGIC | `log_table` / `code_version` / `log_*` | 執行紀錄：log 表、部署的 git commit、job 範圍的 Databricks 上下文（task run id 等改從 notebook context 讀，見 `common/run_log.py`） |
+# MAGIC | `log_table` / `code_version` | 執行紀錄：log 表、部署的 git commit；job / run id 等上下文由 notebook 執行時自己讀（見 `common/run_log.py`） |
 # MAGIC
 # MAGIC 每次執行會在 log 表寫兩筆（開始 RUNNING、結束 SUCCEEDED / FAILED），結束那筆含讀寫的檔案、筆數、指標與錯誤資訊。
 
