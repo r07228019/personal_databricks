@@ -25,6 +25,10 @@
 # MAGIC | `geocode_max_qps` | Google Geocoding 每秒最多幾次（所有 worker 合計），預設 `20`；超過速率限制時會退避重試 |
 # MAGIC | `secret_scope` / `secret_key` | Google API key 所在的 secret，預設 `gis-scope` / `googlemaps-api-key` |
 # MAGIC | `repo_root` | repo 根目錄（bundle 部署時為 `${workspace.file_path}`），用來 import `common` |
+# MAGIC | `upstream_run_id` | 觸發這次執行的爬蟲 job run id（爬蟲 job 帶 `{{job.run_id}}`），寫進 log 表的 `pipeline_run_id`；手動執行留空 |
+# MAGIC | `log_table` / `code_version` / `log_*` | 執行紀錄：log 表、部署的 git commit、job 範圍的 Databricks 上下文（task run id 等改從 notebook context 讀，見 `common/run_log.py`） |
+# MAGIC
+# MAGIC 每次執行會在 log 表寫兩筆（開始 RUNNING、結束 SUCCEEDED / FAILED），結束那筆含讀寫的檔案、筆數、指標與錯誤資訊。
 
 # COMMAND ----------
 
@@ -48,33 +52,21 @@ import json
 import shutil
 import tempfile
 
+from common.run_log import notebook_logger
 from common.storage import copy_file, volume_path
 from giscovery_crawler import geo, geocode
 from giscovery_crawler.config import load_task_config
 
+JOB_PARAMS = [
+    "task_name", "crawler_config_table", "geo_config_table", "catalog", "schema", "source_volume",
+    "output_volume", "geocode_cache_table", "geocode_monthly_limit", "geocode_max_qps", "upstream_run_id",
+]
 task_name = dbutils.widgets.get("task_name").strip()
-if not task_name:
-    raise ValueError("task_name 不可為空")
-catalog = dbutils.widgets.get("catalog").strip()
-schema = dbutils.widgets.get("schema").strip()
-output_volume = dbutils.widgets.get("output_volume").strip()
-source_dir = volume_path(catalog, schema, dbutils.widgets.get("source_volume"), task_name)
-output_dir = volume_path(catalog, schema, output_volume, task_name)
-
-crawler_cfg = load_task_config(spark, dbutils.widgets.get("crawler_config_table"), task_name)
-geo_cfg = geo.parse_geo_config(load_task_config(spark, dbutils.widgets.get("geo_config_table"), task_name))
-file_format = crawler_cfg["file_format"]
-input_path = os.path.join(source_dir, f"{task_name}.{file_format}")
-print(f"task={task_name} reader={geo_cfg.reader} input={input_path}\noutput_dir={output_dir}\ngeo_config={geo_cfg}")
-
-spark.sql(f"CREATE VOLUME IF NOT EXISTS `{catalog}`.`{schema}`.`{output_volume}`")
-work_dir = tempfile.mkdtemp(prefix=f"geo_{task_name}_")
-local_input = os.path.join(work_dir, os.path.basename(input_path))
-shutil.copyfile(input_path, local_input)
+run_log = notebook_logger(spark, dbutils, stage="geo", task_name=task_name or None, param_names=JOB_PARAMS).start()
 
 # COMMAND ----------
 
-def build_geocoded_features():
+def build_geocoded_features(local_input: str, file_format: str, geo_cfg) -> list:
     """地址 → 快取 / Google Geocoding → 點位 features。查不到或延後到下個月的列不會出現在輸出。"""
     cache_table = dbutils.widgets.get("geocode_cache_table").strip()
     monthly_limit = int(dbutils.widgets.get("geocode_monthly_limit"))
@@ -92,6 +84,13 @@ def build_geocoded_features():
         f"rows={len(df):,} addresses={len(addresses):,} cached={len(cached):,} "
         f"month_used={used:,}/{monthly_limit:,} to_query={len(todo):,} deferred={deferred:,}"
     )
+    run_log.set(rows_in=len(df))
+    for name, value in [
+        ("geocode_addresses", len(addresses)), ("geocode_cache_hits", len(cached)),
+        ("geocode_month_used_before", used), ("geocode_monthly_limit", monthly_limit),
+        ("geocode_to_query", len(todo)), ("geocode_deferred", deferred), ("geocode_api_calls", 0),
+    ]:
+        run_log.metric(name, value)
 
     if todo:
         geocoder = geocode.GoogleGeocoder(
@@ -102,9 +101,12 @@ def build_geocoded_features():
         print(f"rate-limited responses backed off and retried: {geocoder.rate_limited:,}")
         # Cache whatever was looked up (it is billed) before surfacing an error
         geocode.append_cache(spark, cache_table, results)
-        print(f"geocoded {len(results):,} address(es): " + json.dumps(
-            {s: sum(r.status == s for r in results) for s in sorted({r.status for r in results})}
-        ))
+        statuses = {s: sum(r.status == s for r in results) for s in sorted({r.status for r in results})}
+        print(f"geocoded {len(results):,} address(es): " + json.dumps(statuses))
+        run_log.metric("geocode_api_calls", len(results))
+        run_log.metric("geocode_rate_limited", geocoder.rate_limited)
+        for status, count in statuses.items():
+            run_log.metric(f"geocode_status_{status.lower()}", count)
         if error is not None:
             raise error
         cached.update({r.address: r for r in results})
@@ -118,36 +120,77 @@ def build_geocoded_features():
         props = {**record, "geocode_formatted_address": hit.formatted_address, "geocode_location_type": hit.location_type}
         features.append(geo.point_feature(hit.lon, hit.lat, props))
     print(f"located {len(features):,} row(s); {missing:,} row(s) without coordinates (not found or deferred)")
+    run_log.metric("rows_without_coordinates", missing)
     return features
+
+
+def normalize() -> str:
+    catalog = dbutils.widgets.get("catalog").strip()
+    schema = dbutils.widgets.get("schema").strip()
+    output_volume = dbutils.widgets.get("output_volume").strip()
+    source_dir = volume_path(catalog, schema, dbutils.widgets.get("source_volume"), task_name)
+    output_dir = volume_path(catalog, schema, output_volume, task_name)
+
+    crawler_cfg = load_task_config(spark, dbutils.widgets.get("crawler_config_table"), task_name)
+    geo_cfg = geo.parse_geo_config(load_task_config(spark, dbutils.widgets.get("geo_config_table"), task_name))
+    run_log.set(mode=geo_cfg.reader)
+    file_format = crawler_cfg["file_format"]
+    input_path = os.path.join(source_dir, f"{task_name}.{file_format}")
+    print(f"task={task_name} reader={geo_cfg.reader} input={input_path}\noutput_dir={output_dir}\ngeo_config={geo_cfg}")
+
+    spark.sql(f"CREATE VOLUME IF NOT EXISTS `{catalog}`.`{schema}`.`{output_volume}`")
+    work_dir = tempfile.mkdtemp(prefix=f"geo_{task_name}_")
+    try:
+        local_input = os.path.join(work_dir, os.path.basename(input_path))
+        shutil.copyfile(input_path, local_input)
+        run_log.add_file("input", input_path, size_bytes=os.path.getsize(local_input), action="read")
+
+        if geo_cfg.reader == "vector":
+            if file_format == "kml":
+                with open(local_input, encoding="utf-8") as f:
+                    text = f.read()
+                with open(local_input, "w", encoding="utf-8") as f:
+                    f.write(geo.fix_kml_namespaces(text))
+            exported = geo.export_vector_file(local_input, task_name, work_dir, crs=geo_cfg.crs)
+        elif geo_cfg.reader == "json_points":
+            with open(local_input, encoding=crawler_cfg.get("file_encoding") or "utf-8") as f:
+                features, skipped = geo.json_points_features(json.load(f), geo_cfg)
+            print(f"{len(features):,} point(s), {skipped:,} record(s) skipped for missing/invalid coordinates")
+            run_log.set(rows_in=len(features) + skipped)
+            run_log.metric("rows_without_coordinates", skipped)
+            exported = geo.export_features(features, task_name, work_dir)
+        else:
+            exported = geo.export_features(build_geocoded_features(local_input, file_format, geo_cfg), task_name, work_dir)
+
+        for layer in exported:
+            result = copy_file(layer.path, os.path.join(output_dir, layer.file_name))
+            run_log.add_file("output", result.path, size_bytes=result.size, rows=layer.features,
+                             action="overwritten" if result.overwritten else "written")
+            print(
+                f"* {layer.layer_name} ({layer.geometry_type}, {layer.features:,} features, bounds={layer.bounds}) "
+                f"-> {result.path} ({result.size:,} bytes)"
+            )
+        run_log.set(rows_out=sum(layer.features for layer in exported))
+        run_log.metric("layers", len(exported))
+        stale_files = geo.stale_outputs(output_dir, [layer.file_name for layer in exported])
+        for stale in stale_files:
+            run_log.add_file("removed", stale, size_bytes=os.path.getsize(stale), action="removed")
+            os.remove(stale)
+            print(f"* removed stale {stale}")
+        run_log.metric("stale_files_removed", len(stale_files))
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+    return output_dir
 
 # COMMAND ----------
 
 try:
-    if geo_cfg.reader == "vector":
-        if file_format == "kml":
-            with open(local_input, encoding="utf-8") as f:
-                text = f.read()
-            with open(local_input, "w", encoding="utf-8") as f:
-                f.write(geo.fix_kml_namespaces(text))
-        exported = geo.export_vector_file(local_input, task_name, work_dir, crs=geo_cfg.crs)
-    elif geo_cfg.reader == "json_points":
-        with open(local_input, encoding=crawler_cfg.get("file_encoding") or "utf-8") as f:
-            features, skipped = geo.json_points_features(json.load(f), geo_cfg)
-        print(f"{len(features):,} point(s), {skipped:,} record(s) skipped for missing/invalid coordinates")
-        exported = geo.export_features(features, task_name, work_dir)
-    else:
-        exported = geo.export_features(build_geocoded_features(), task_name, work_dir)
+    if not task_name:
+        raise ValueError("task_name 不可為空")
+    exit_value = normalize()
+except BaseException as e:
+    run_log.finish(e)
+    raise
 
-    for layer in exported:
-        result = copy_file(layer.path, os.path.join(output_dir, layer.file_name))
-        print(
-            f"* {layer.layer_name} ({layer.geometry_type}, {layer.features:,} features, bounds={layer.bounds}) "
-            f"-> {result.path} ({result.size:,} bytes)"
-        )
-    for stale in geo.stale_outputs(output_dir, [layer.file_name for layer in exported]):
-        os.remove(stale)
-        print(f"* removed stale {stale}")
-finally:
-    shutil.rmtree(work_dir, ignore_errors=True)
-
-dbutils.notebook.exit(output_dir)
+run_log.finish()
+dbutils.notebook.exit(exit_value)

@@ -51,6 +51,22 @@ resources:
           default: googlemaps-api-key
         - name: repo_root
           default: ${workspace.file_path}
+        # Run id of the crawler job that triggered this run (set by its run_job_task); empty for manual runs
+        - name: upstream_run_id
+          default: ""
+        - name: log_table
+          default: ${var.giscovery_log_table}
+        - name: code_version
+          default: ${bundle.git.commit}
+        # Job-scoped run context for the run log (common/run_log.py); task run id / attempt come from the notebook context
+        - name: log_job_id
+          default: "{{job.id}}"
+        - name: log_job_name
+          default: "{{job.name}}"
+        - name: log_job_run_id
+          default: "{{job.run_id}}"
+        - name: log_trigger_type
+          default: "{{job.trigger.type}}"
       tasks:
         - task_key: geo
           environment_key: geo

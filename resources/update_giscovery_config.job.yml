@@ -2,7 +2,7 @@ resources:
   jobs:
     updateGiscoveryConfig:
       name: updateGiscoveryConfig
-      description: 把 src/jobs/config/data/*.jsonl 同步到 Delta 設定表（crawler_config / etl_config）。無排程；GitHub Actions 部署完會自動執行並等它完成，也可手動執行。
+      description: 把 src/jobs/config/data/*.jsonl 同步到 Delta 設定表（crawler_config / etl_config / geo_config），並建立執行紀錄表 gis.log.giscovery_run_log。無排程；GitHub Actions 部署完會自動執行並等它完成，也可手動執行。
       tags:
         project-name: giscovery
         job-type: config
@@ -22,6 +22,10 @@ resources:
           default: ${var.giscovery_schema}
         - name: data_dir
           default: ""
+        - name: log_table
+          default: ${var.giscovery_log_table}
+        - name: repo_root
+          default: ${workspace.file_path}
       tasks:
         - task_key: sync_config_tables
           environment_key: config

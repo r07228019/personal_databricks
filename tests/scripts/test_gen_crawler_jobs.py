@@ -40,3 +40,33 @@ def test_geo_task_only_when_enabled(gen):
 def test_crawler_environment_is_version_3(gen):
     out = gen.render_job({"task_name": "a", "category": "geo"})
     assert 'environment_version: "3"' in out and "client:" not in out
+
+
+@pytest.mark.parametrize("geo_enabled", [False, True])
+def test_every_job_carries_run_log_parameters(gen, geo_enabled):
+    out = gen.render_job({"task_name": "a", "category": "geo"}, geo_enabled=geo_enabled)
+    assert "- name: log_table\n          default: ${var.giscovery_log_table}" in out
+    assert "- name: code_version\n          default: ${bundle.git.commit}" in out
+    for key, ref in gen.LOG_CONTEXT_PARAMS.items():
+        assert f'- name: {key}\n          default: "{ref}"' in out
+    # Jobs cannot have both job parameters and task-level base_parameters (Jobs API restriction)
+    assert "base_parameters" not in out
+    # every child job run (etl, and geo when enabled) is linked back to this crawler run
+    assert out.count('upstream_run_id: "{{job.run_id}}"') == (2 if geo_enabled else 1)
+
+
+def test_log_context_params_match_run_log(gen):
+    from common.run_log import CONTEXT_PARAMS
+
+    assert set(gen.LOG_CONTEXT_PARAMS) == set(CONTEXT_PARAMS) - {"upstream_run_id"}
+    assert not any(ref.startswith("{{task.") for ref in gen.LOG_CONTEXT_PARAMS.values())  # not allowed in job params
+
+
+@pytest.mark.parametrize("yml", ["crawler_etl.job.yml", "geo_normalize.job.yml"])
+def test_shared_jobs_carry_run_log_parameters(gen, yml):
+    text = (SCRIPT.parents[1] / "resources" / yml).read_text(encoding="utf-8")
+    for name in ("upstream_run_id", "log_table", "code_version"):
+        assert f"- name: {name}\n" in text
+    for key, ref in gen.LOG_CONTEXT_PARAMS.items():
+        assert f'- name: {key}\n          default: "{ref}"' in text
+    assert "base_parameters" not in text
