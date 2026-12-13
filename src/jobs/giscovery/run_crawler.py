@@ -15,7 +15,7 @@
 # MAGIC | `config_table` | 設定表完整名稱，預設 `gis.giscovery.crawler_config` |
 # MAGIC | `sink_catalog` / `sink_schema` / `sink_volume` | 輸出 Volume，預設 `gis` / `giscovery` / `crawlersink` |
 # MAGIC | `repo_root` | repo 根目錄（bundle 部署時為 `${workspace.file_path}`），用來 import `common` |
-# MAGIC | `log_table` / `code_version` / `log_*` | 執行紀錄：log 表、部署的 git commit、job 範圍的 Databricks 上下文（task run id 等改從 notebook context 讀，見 `common/run_log.py`） |
+# MAGIC | `log_table` / `code_version` | 執行紀錄：log 表、部署的 git commit；job / run id 等上下文由 notebook 執行時自己讀（見 `common/run_log.py`） |
 # MAGIC
 # MAGIC 每次執行會在 log 表寫兩筆（開始 RUNNING、結束 SUCCEEDED / FAILED），結束那筆含寫入的檔案與錯誤資訊。
 
