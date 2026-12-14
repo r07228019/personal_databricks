@@ -113,6 +113,8 @@ Databricks 版新增的階段，原本 AWS 沒有。把各種格式的地理資�
   - `historicalTyphoonFloodArea` 的 KML 用了 `xsi:schemaLocation`，卻沒宣告 `xmlns:xsi`，RustGIS 0.8 會拒讀，所以先補上宣告再讀。
   - `debrisCoverage` 的 `Address` 有 34 筆不是合法 UTF-8（`.cpg` 寫 UTF-8），讀進來會變成 U+FFFD，RustGIS 會在 log 印出 notice。
 - **Geocoding**（`giscovery_crawler/geocode.py`）：
+  - 查詢限定台灣：帶 `components=country:TW`，Google 只回台灣境內的結果，查不到就記為 `ZERO_RESULTS`（`region=tw` 只是偏好，2026-12 曾把國字門牌「七十七號」的地址轉到內蒙古）。
+  - 手動修正座標：直接 `UPDATE` 快取表裡該地址那一筆的 `lon` / `lat`，再重跑該 task 的 `geoNormalize` 或等下次排程。
   - API key 放在 secret scope `gis-scope` 的 `googlemaps-api-key`，由 job 參數 `secret_scope` / `secret_key` 指定。目前用的是 scope 而不是 UC secret，因為 `dbutils` 讀 UC secret 需要 serverless environment 4 以上。
   - 結果存在快取表 `gis.giscovery.geocode_cache`。快取只 append，同一個地址取最新一筆，查過的地址不會重查，`ZERO_RESULTS` 也算查過。
   - 每月（台北時間）最多呼叫 `geocode_monthly_limit` 次，預設 9,000；Google 每月免費額度是 10,000 次。超過的地址延後到下個月再查，這些列暫時不會出現在輸出。`medicalInstituteInfo` 約有 2.4 萬個不重複地址，大約要 3 個月才能補齊。

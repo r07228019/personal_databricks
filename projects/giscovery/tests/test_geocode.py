@@ -76,12 +76,20 @@ def test_google_geocoder_retries_and_hides_key(monkeypatch):
     ])
     geocoder = GoogleGeocoder("SECRET", session=session)
     assert geocoder.geocode("x").status == "ZERO_RESULTS"
-    assert session.calls[0] == {"address": "x", "key": "SECRET", "language": "zh-TW", "region": "tw"}
+    assert session.calls[0] == {
+        "address": "x", "key": "SECRET", "language": "zh-TW", "region": "tw", "components": "country:TW"
+    }
 
     failing = GoogleGeocoder("SECRET", session=_FakeSession([requests.ConnectionError("key=SECRET")] * 3))
     with pytest.raises(GeocodeError) as e:
         failing.geocode("x")
     assert "SECRET" not in str(e.value)
+
+
+def test_google_geocoder_country_restriction_can_be_disabled():
+    session = _FakeSession([_FakeResponse(200, {"status": "ZERO_RESULTS", "results": []})])
+    GoogleGeocoder("k", session=session, rate_limiter=_no_limit(), country=None).geocode("x")
+    assert "components" not in session.calls[0]
 
 
 def test_google_geocoder_requires_key():
