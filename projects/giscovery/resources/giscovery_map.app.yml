@@ -4,8 +4,8 @@ resources:
       name: giscovery-map
       description: 把 geoready 的 GeoParquet 圖層（金融、災害、醫療、能源）顯示在互動式底圖上，可切換圖層、點選查看屬性。
       source_code_path: ../apps/giscovery_map
-      # Start (or restart) the app on every deploy so the new source code goes live; without this a
-      # bundle deploy leaves the app stopped
+      # Keep the app started: without this, the first bundle deploy creates it stopped. It does not roll out
+      # new source to a running app; the deploy workflow runs `bundle run giscoveryMap` for that
       lifecycle:
         started: true
       # The app service principal only needs to read the geoready Volume; app.yaml injects its name

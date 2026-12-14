@@ -201,7 +201,7 @@ Databricks App `giscovery-map`（bundle resource `giscoveryMap`）：把 georead
 - **架構**：FastAPI（`app.py`）讀 geoready 的 GeoParquet，轉成 GeoJSON（座標取到小數 6 位、約 0.1 m）並 gzip 後快取在記憶體；每 5 分鐘（`LAYER_RECHECK_SECONDS`）才檢查一次檔案的 last_modified，有變才重讀，所以每天爬蟲更新後最晚 5 分鐘就會看到新資料。前端是 `static/` 的 MapLibre GL JS 6（從 unpkg 載入，版本固定），不需要建置。
 - **圖層設定**：`apps/giscovery_map/layers.json` 定義類別與圖層（標題、geoready 內的檔案、顏色、是否叢集、預設是否顯示、要隱藏的欄位、備註）。geoNormalize 新增圖層時要在這裡加一筆；測試會檢查 `cfh-gis20-geo-config.jsonl` 的每個 task 都有對應的圖層。
 - **權限**：app 以自己的 service principal 執行，bundle 宣告了 `gis.giscovery.geoready` 的 `READ_VOLUME`（部署時自動授權），`app.yaml` 把 Volume 名稱注入環境變數 `GEOREADY_VOLUME`。
-- **部署**：跟著 bundle 一起部署；`lifecycle.started: true` 讓每次部署都套用新程式並啟動 app。
+- **部署**：`bundle deploy` 只會把程式上傳到 workspace，執行中的 app 仍跑舊版；GitHub Actions 在部署最後執行 `databricks bundle run giscoveryMap`，用新程式建立新的 app deployment。`lifecycle.started: true` 只保證 app 是啟動狀態（第一次建立時不會停著）。本機部署時同樣要在 `bundle deploy` 後執行 `bundle run giscoveryMap`。
 - **Geocode 圖層**：醫事機構、再生能源電廠的座標來自 Google Geocoding API，依 Google Maps Platform 條款不應顯示在非 Google 地圖上；目前依個人使用的決定照常顯示，並在圖層旁註明來源。
 - **本機開發**（在 app 目錄執行，需要 `requirements.txt` 的套件）：
 
