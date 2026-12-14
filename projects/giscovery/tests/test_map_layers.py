@@ -256,3 +256,6 @@ def test_frontend_is_served_and_revalidated(client):
     res = client.get("/")
     assert res.status_code == 200 and "app.js" in res.text
     assert client.get("/app.css").headers["cache-control"] == "no-cache"
+    # every icon linked from index.html is served
+    for icon in ("favicon.svg", "favicon-32.png", "apple-touch-icon.png"):
+        assert f'href="{icon}"' in res.text and client.get(f"/{icon}").status_code == 200
