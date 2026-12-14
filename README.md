@@ -141,8 +141,9 @@ crawl、etl（含 copy）、geo 三支 notebook 每次執行都會寫進 `gis.lo
   - 錯誤：`error_class`、`error_message`、`error_trace`（截斷）。
   - 追溯：`params`（job 參數，名稱含 secret / token / key 等的不記）、`code_version`（部署時的 git commit）、`notebook_path`。
 - **上下文怎麼取得**：
-  - `job_id`、`job_name`、`job_run_id`、`task_run_id`、`trigger_type`：notebook 執行時從 notebook context 的 `safeToJson()` 讀（`common/run_log.py` 的 `read_context_attributes`）。`trigger_type` 是 context 的原始值，例如手動執行為 `manual`。
-  - `attempt`：context 沒有，由 view 依同一個 job run、同一階段內的執行順序算出（表內為 NULL）。`task_key` 也拿不到，看 `stage` 即可。
+  - `job_id`、`job_name`、`job_run_id`、`task_run_id`：notebook 執行時從 notebook context 的 `safeToJson()` 讀（`common/run_log.py` 的 `read_context_attributes`）。
+  - `trigger_type`、`task_key`：再用 `job_run_id` 呼叫 Jobs API `get_run`（`fetch_job_run_context`，serverless 預裝的 `databricks-sdk`）。`trigger_type` 是 job run 的 [`trigger`](https://docs.databricks.com/api/workspace/jobs/getrun)：排程為 `PERIODIC`、手動為 `ONE_TIME`、`crawlerEtl` / `geoNormalize` 被爬蟲 job 觸發時為 `RUN_JOB_TASK`。不用 context 的 `jobTriggerType`，因為它不是 job 層級的值（2026-12-13 實測排程 run 也是 `manual`、重試為 `retry`）；在這之前寫入的紀錄仍是這些舊值。API 呼叫失敗時這兩欄記 NULL。
+  - `attempt`：context 沒有，由 view 依同一個 job run、同一階段內的執行順序算出（表內為 NULL）。
   - `pipeline_run_id`：爬蟲 job 觸發 `crawlerEtl` / `geoNormalize` 時帶 `upstream_run_id: "{{job.run_id}}"`；爬蟲 job 本身用自己的 job run id。這段由 `gen_crawler_jobs.py` 產生，新增爬蟲不用另外處理。
   - 為什麼不用 job 參數帶上下文（2026-12-13 實測）：Run Job task 會把父 job 的參數傳給子 job 的同名參數，子 job 的 `{{job.id}}` 等會被父 job 的值蓋掉；task 層的 `base_parameters` 又[不能和 job 層參數並存](https://docs.databricks.com/aws/en/dev-tools/bundles/job-parameters)；serverless 上 context 的 `toJson()` / `tags()` 不在白名單，只有 `safeToJson()` 可用。
 - **不會讓 job 失敗**：log 是輔助用途，寫入失敗或參數缺少都只印 warning、欄位記 NULL，不會蓋掉 job 本身的錯誤。
