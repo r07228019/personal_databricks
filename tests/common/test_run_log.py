@@ -51,7 +51,7 @@ def test_context_from_attributes_maps_job_and_task_runs():
     ctx = context_from_attributes(PROBE_ATTRIBUTES, "1032809625054889")
     assert ctx == {
         "job_id": 575501599004091, "job_name": "run_log_context_probe_multi", "job_run_id": 787561126923546,
-        "task_run_id": 691782513610341, "task_key": None, "trigger_type": "manual", "upstream_run_id": 1032809625054889,
+        "task_run_id": 691782513610341, "task_key": None, "upstream_run_id": 1032809625054889,
     }
 
 
@@ -59,6 +59,52 @@ def test_context_from_attributes_tolerates_missing_context():
     ctx = context_from_attributes({}, "")
     assert set(ctx.values()) == {None}
     assert context_from_attributes({"idInJob": "5"})["task_run_id"] == 5  # falls back when runId is missing
+
+
+class _Enum:
+    def __init__(self, value):
+        self.value = value
+
+
+class _Task:
+    def __init__(self, run_id, task_key):
+        self.run_id, self.task_key = run_id, task_key
+
+
+class _Run:
+    def __init__(self, trigger, tasks):
+        self.trigger, self.tasks = trigger, tasks
+
+
+class _Client:
+    def __init__(self, run=None, error=None):
+        self.calls = []
+        self._run, self._error = run, error
+        self.jobs = self
+
+    def get_run(self, run_id):
+        self.calls.append(run_id)
+        if self._error:
+            raise self._error
+        return self._run
+
+
+def test_fetch_job_run_context_reads_job_trigger_and_own_task_key():
+    run = _Run(_Enum("PERIODIC"), [_Task(1, "crawl"), _Task(2, "etl"), _Task(3, "crawl")])
+    client = _Client(run)
+    assert run_log.fetch_job_run_context(100, 3, client) == {"trigger_type": "PERIODIC", "task_key": "crawl"}
+    assert client.calls == [100]
+    # Unknown task run (e.g. tasks list not returned): trigger only
+    assert run_log.fetch_job_run_context(100, 99, _Client(run)) == {"trigger_type": "PERIODIC"}
+
+
+def test_fetch_job_run_context_skips_without_run_id_and_never_raises(capsys):
+    client = _Client(error=RuntimeError("PERMISSION_DENIED"))
+    assert run_log.fetch_job_run_context(None, 1, client) == {}
+    assert client.calls == []
+    assert run_log.fetch_job_run_context(100, 1, client) == {}
+    assert "jobs.get_run(100) failed: RuntimeError" in capsys.readouterr().out
+    assert run_log.fetch_job_run_context(100, 1, _Client(_Run(None, None))) == {}
 
 
 def _dbutils_with_context(ctx):

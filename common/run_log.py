@@ -7,12 +7,14 @@ v_<表名>_latest view 取每個 run_key 的最新一筆（有 END 就取 END）
 寫 log 是輔助用途，任何寫入錯誤只印 warning，不會讓 job 失敗，也不會蓋掉 job 本身的錯誤。
 表與 view 由 updateGiscoveryConfig（每次部署都會跑）以 ensure_log_table 建立，logger 只負責 append。
 
-Databricks 上下文（job_id / job_name / job_run_id / task_run_id / trigger_type）在執行時從 notebook context
+Databricks 上下文（job_id / job_name / job_run_id / task_run_id）在執行時從 notebook context
 的 safeToJson() 讀，見 read_context_attributes；取不到的一律記為 NULL。不用 job 參數帶，原因（2026-12-13 實測）：
     - Run Job task 會把父 job 的參數傳給子 job 的同名參數，子 job 的 {{job.id}} 等會被父 job 的值蓋掉。
     - task 層的 base_parameters 不能和 job 層參數並存，而 {{task.*}} 又不能放在 job 層參數。
     - serverless 上 context 的 toJson() / tags() 不在白名單，只有 safeToJson() 可用。
-task_key 與第幾次執行（attempt）context 裡沒有：attempt 由 view 依同一個 job run 內的執行順序算出。
+trigger_type 與 task_key 再用 job_run_id 呼叫 Jobs API get_run 取得，見 fetch_job_run_context：context 的
+jobTriggerType 不是 job 層級的觸發方式（2026-12-13 實測排程 run 也是 manual、重試為 retry），所以不用。
+第幾次執行（attempt）context 裡沒有：由 view 依同一個 job run 內的執行順序算出。
 唯一靠參數帶的是 upstream_run_id：爬蟲 job 觸發子 job 時明確帶 {{job.run_id}}，用來串起同一批資料。
 """
 
@@ -39,10 +41,10 @@ LOG_COLUMNS: list[tuple[str, str, str]] = [
     ("job_id", "BIGINT", "Databricks job id"),
     ("job_name", "STRING", "Databricks job 名稱"),
     ("job_run_id", "BIGINT", "Databricks job run id"),
-    ("task_key", "STRING", "job 內的 task key（serverless 的 notebook context 沒有，通常為 NULL；看 stage 即可）"),
+    ("task_key", "STRING", "job 內的 task key（由 Jobs API get_run 取得，呼叫失敗時為 NULL）"),
     ("task_run_id", "BIGINT", "Databricks task run id"),
     ("attempt", "INT", "第幾次執行（含重試與 repair）；表內為 NULL，由 v_*_latest view 依同一個 job run 內的執行順序算出"),
-    ("trigger_type", "STRING", "觸發方式：periodic / one_time / run_job_task 等"),
+    ("trigger_type", "STRING", "job run 的觸發方式（Jobs API 的 trigger）：PERIODIC 排程、ONE_TIME 手動、RUN_JOB_TASK 由其他 job 觸發等；呼叫失敗時為 NULL"),
     ("status", "STRING", "RUNNING / SUCCEEDED / FAILED"),
     ("started_at", "TIMESTAMP", "task 開始時間"),
     ("ended_at", "TIMESTAMP", "task 結束時間（START 為 NULL）"),
@@ -74,7 +76,6 @@ CONTEXT_ATTRIBUTES = {
     "job_run_id": ("multitaskParentRunId",),
     "task_run_id": ("runId", "idInJob", "currentRunId"),
     "task_key": ("taskKey",),
-    "trigger_type": ("jobTriggerType",),
 }
 INT_CONTEXT_FIELDS = {"job_id", "job_run_id", "task_run_id", "attempt", "upstream_run_id"}
 SENSITIVE_PARAM_PATTERN = re.compile(r"secret|token|password|passwd|credential|api_?key", re.IGNORECASE)
@@ -127,6 +128,29 @@ def context_from_attributes(attributes: dict[str, str], upstream_run_id: str | N
         raw = next((attributes[n] for n in names if attributes.get(n)), None)
         ctx[key] = parse_int(raw) if key in INT_CONTEXT_FIELDS else raw
     ctx["upstream_run_id"] = parse_int(upstream_run_id)
+    return ctx
+
+
+def fetch_job_run_context(job_run_id: int | None, task_run_id: int | None, client: Any = None) -> dict[str, str]:
+    """用 Jobs API get_run 取 job 層級的 trigger_type，並依 task_run_id 找出 task_key；失敗只印 warning、回傳空 dict。"""
+    if job_run_id is None:
+        return {}
+    try:
+        if client is None:
+            from databricks.sdk import WorkspaceClient  # preinstalled on serverless; authenticates from the notebook
+
+            client = WorkspaceClient()
+        run = client.jobs.get_run(job_run_id)
+    except Exception as e:
+        print(f"[run_log] warning: jobs.get_run({job_run_id}) failed: {type(e).__name__}: {e}")
+        return {}
+    ctx: dict[str, str] = {}
+    trigger = getattr(run, "trigger", None)
+    if trigger is not None:
+        ctx["trigger_type"] = getattr(trigger, "value", None) or str(trigger)
+    task = next((t for t in getattr(run, "tasks", None) or [] if task_run_id is not None and t.run_id == task_run_id), None)
+    if task is not None and task.task_key:
+        ctx["task_key"] = task.task_key
     return ctx
 
 
@@ -303,19 +327,21 @@ class RunLogger:
 
 
 def notebook_logger(spark, dbutils, *, stage: str, task_name: str | None, param_names: Iterable[str], project: str = "giscovery") -> RunLogger:
-    """notebook 用：從 job 參數讀 log_table / code_version / Databricks 上下文，建立 RunLogger（尚未 start）。"""
+    """notebook 用：從 job 參數讀 log_table / code_version，從 notebook context 與 Jobs API 讀 Databricks 上下文，建立 RunLogger（尚未 start）。"""
     get = dbutils.widgets.get
     try:
         notebook_path = dbutils.notebook.entry_point.getDbutils().notebook().getContext().notebookPath().get()
     except Exception:
         notebook_path = None
+    context = context_from_attributes(read_context_attributes(dbutils), read_param(get, "upstream_run_id"))
+    context.update(fetch_job_run_context(context.get("job_run_id"), context.get("task_run_id")))
     return RunLogger(
         spark=spark,
         table=read_param(get, "log_table") or None,
         project=project,
         stage=stage,
         task_name=task_name,
-        context=context_from_attributes(read_context_attributes(dbutils), read_param(get, "upstream_run_id")),
+        context=context,
         params=collect_params(get, param_names),
         code_version=read_param(get, "code_version") or None,
         notebook_path=notebook_path,
