@@ -16,7 +16,7 @@
 ├── common/                      # 跨專案共用模組：storage（Volume 寫檔）、run_log（執行紀錄）
 ├── tests/common/                # common 的測試
 ├── pytest.ini                   # testpaths 與 pythonpath（模擬 Databricks 上的 import）
-├── .github/workflows/deploy.yml # push main → 測試 → bundle deploy → 同步設定表
+├── .github/workflows/deploy.yml # push main → 測試 → bundle deploy → 同步設定表 → 部署 app
 └── projects/
     └── <專案>/
         ├── README.md            # 專案說明
@@ -36,7 +36,7 @@
 3. 跨專案共用的 variables（`catalog`、`log_schema`、`run_as_user`、`notification_email`）放 `databricks.yml`；只有該專案用的放 `projects/<專案>/project.yml`，名稱加專案前綴避免衝突（例如 `giscovery_schema`）。
 4. Job 命名用 lowerCamelCase、不加專案前綴，以 tag `project-name: <專案>` 區分。bundle 的 resource key 在整個 repo 內不可重複。
 5. 只給單一專案用的程式放專案的 `jobs/`；確定有第二個專案要用時才移到 `common/`。
-6. Databricks App 放 `projects/<專案>/apps/<app>/`（含 `app.yaml`、`requirements.txt`），在 `resources/` 定義 app resource 並設 `lifecycle.started: true`，否則 `bundle deploy` 只上傳程式、不會啟動 app（[說明](https://docs.databricks.com/aws/en/dev-tools/bundles/resources#apps)）。app 讀寫的 UC 資源用 app resource 宣告，部署時會自動授權給 app 的 service principal。
+6. Databricks App 放 `projects/<專案>/apps/<app>/`（含 `app.yaml`、`requirements.txt`），在 `resources/` 定義 app resource 並設 `lifecycle.started: true`（否則第一次部署建立的 app 是停止狀態）；`bundle deploy` 只上傳程式、不會讓執行中的 app 換成新版，所以要在 `.github/workflows/deploy.yml` 的 `deploy` job 加一步 `databricks bundle run <app resource key>`（[說明](https://docs.databricks.com/aws/en/dev-tools/bundles/resources#apps)）。app 讀寫的 UC 資源用 app resource 宣告，部署時會自動授權給 app 的 service principal。
 7. 專案若需要額外的部署步驟（例如 giscovery 部署後要跑 `updateGiscoveryConfig`），加在 `.github/workflows/deploy.yml` 的 `deploy` job 最後。
 
 ## 本機開發
@@ -52,6 +52,7 @@ databricks bundle validate -t prod -p personal
 databricks bundle plan     -t prod -p personal
 databricks bundle deploy   -t prod -p personal
 databricks bundle run updateGiscoveryConfig -t prod -p personal
+databricks bundle run giscoveryMap -t prod -p personal   # 讓 app 換成剛上傳的程式
 databricks bundle run cathayATM -t prod -p personal
 ```
 
@@ -76,8 +77,9 @@ bundle 部署的位置（`.bundle/personal_databricks/prod/files`）是一般 wo
 | Check Deploy（`workspace list`） | 相同，路徑改由 `bundle summary` 取得 |
 | Clean up | 不需要（runner 用完即丟） |
 | （新增）Sync Config | `bundle run updateGiscoveryConfig` 並等它跑完，把 jsonl 同步到 Delta 設定表；job 失敗、被取消或逾時，整個部署就算失敗 |
+| （新增）Deploy Apps | `bundle run giscoveryMap`：用剛上傳的程式建立新的 app deployment 並等它啟動（`bundle deploy` 不會更新執行中的 app） |
 
-觸發條件：push 到 `main`（或手動 `workflow_dispatch`）。先跑 `test` job（`projects/giscovery/scripts/gen_crawler_jobs.py --check` + pytest），通過才 `deploy`；`deploy` 的最後一步是同步設定表，成功才算部署成功。
+觸發條件：push 到 `main`（或手動 `workflow_dispatch`）。先跑 `test` job（`projects/giscovery/scripts/gen_crawler_jobs.py --check` + pytest），通過才 `deploy`；`deploy` 最後同步設定表、部署 app，都成功才算部署成功。
 
 需要在 GitHub repo 設定的 secrets（Settings → Secrets and variables → Actions，environment `prod`）：
 

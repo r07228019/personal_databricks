@@ -1,6 +1,6 @@
 # 對應 Azure DevOps Classic Release「[Old] Lab Deploy」的流程，改成 GitHub Actions：
 #   Python 環境 → Databricks CLI（固定版本）→ 認證 → validate → deploy --force-lock → 檢查部署結果 → 清理
-#   最後再執行 updateGiscoveryConfig 並等它完成，同步失敗則整個部署視為失敗
+#   最後再執行 updateGiscoveryConfig 並等它完成，同步失敗則整個部署視為失敗；接著以 bundle run 部署 app 的新程式
 # 差異：
 #   - 認證改用 GitHub Secrets 的 DATABRICKS_HOST / DATABRICKS_TOKEN（以個人帳號 PAT 執行，不另建 service principal），
 #     CLI 直接讀環境變數，不需要產生 ~/.databrickscfg
@@ -91,3 +91,11 @@ jobs:
         run: |
           set -euo pipefail
           databricks bundle run updateGiscoveryConfig -t "$BUNDLE_TARGET"
+
+      - name: Deploy Apps 部署 app 作業
+        # `bundle deploy` only uploads the app source; a running app keeps serving its previous deployment.
+        # `bundle run <app>` creates a new app deployment from the uploaded source and waits until it starts.
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          databricks bundle run giscoveryMap -t "$BUNDLE_TARGET"
