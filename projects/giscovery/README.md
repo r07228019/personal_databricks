@@ -34,7 +34,7 @@ projects/giscovery/
 │   ├── map_layers.py            # 圖層設定、GeoParquet → GeoJSON、快取
 │   ├── layers.json              # 類別與圖層設定
 │   ├── app.yaml / requirements.txt
-│   └── static/                  # 前端（index.html、app.js、app.css）
+│   └── static/                  # 前端（index.html、app.js、app.css、favicon）
 ├── jobs/                        # job 程式；notebook 所在目錄，Databricks 上會自動加進 sys.path
 │   ├── run_crawler.py           # 13 個爬蟲 job 共用的 notebook 進入點（參數 task_name）
 │   ├── run_etl.py               # crawlerEtl job 的 notebook（參數 task_name）
