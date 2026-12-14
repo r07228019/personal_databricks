@@ -1,0 +1,19 @@
+resources:
+  apps:
+    giscoveryMap:
+      name: giscovery-map
+      description: 把 geoready 的 GeoParquet 圖層（金融、災害、醫療、能源）顯示在互動式底圖上，可切換圖層、點選查看屬性。
+      source_code_path: ../apps/giscovery_map
+      # Start (or restart) the app on every deploy so the new source code goes live; without this a
+      # bundle deploy leaves the app stopped
+      lifecycle:
+        started: true
+      # The app service principal only needs to read the geoready Volume; app.yaml injects its name
+      # into GEOREADY_VOLUME through `valueFrom: geoready`
+      resources:
+        - name: geoready
+          description: geoNormalize 輸出的 EPSG:4326 GeoParquet
+          uc_securable:
+            securable_full_name: ${var.catalog}.${var.giscovery_schema}.${var.geoready_volume}
+            securable_type: VOLUME
+            permission: READ_VOLUME

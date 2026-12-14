@@ -1,0 +1,7 @@
+# Databricks Apps runs Python 3.11; versions pinned for reproducible deploys
+fastapi==0.168.0
+uvicorn==0.57.0
+databricks-sdk==0.176.0
+pyarrow==26.0.1
+shapely==2.2.0
+numpy==2.4.6

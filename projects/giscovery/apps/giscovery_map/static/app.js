@@ -1,0 +1,555 @@
+// giscovery map frontend: MapLibre GL JS (ESM build, pinned) with a layer panel, legend and feature popups.
+// Layer definitions come from /api/catalog (layers.json on the server); layer data from /api/layers/<id>.
+import * as maplibregl from 'https://unpkg.com/maplibre-gl@6.22.0/dist/maplibre-gl.mjs';
+
+const GLYPHS = 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf';
+const FONT = ['Noto Sans Regular'];
+const NLSC_ATTRIBUTION = '<a href="https://maps.nlsc.gov.tw/" target="_blank" rel="noopener">© 內政部國土測繪中心</a>';
+const OSM_ATTRIBUTION = '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors';
+const EMPTY = { type: 'FeatureCollection', features: [] };
+const MAX_POPUP_FEATURES = 5;
+const PREFS_KEY = 'giscovery-map-prefs';
+// Draw polygons below lines below points
+const DRAW_ORDER = { polygon: 0, line: 1, point: 2 };
+
+function rasterStyle(tiles, attribution, maxzoom) {
+  // Raster basemaps still need glyphs for the cluster count labels
+  return {
+    version: 8,
+    glyphs: GLYPHS,
+    sources: { basemap: { type: 'raster', tiles: [tiles], tileSize: 256, maxzoom, attribution } },
+    layers: [{ id: 'basemap', type: 'raster', source: 'basemap' }],
+  };
+}
+
+const DEFAULT_BASEMAP = 'osm';
+const BASEMAPS = [
+  { id: 'osm', title: 'OpenStreetMap 標準圖', style: rasterStyle('https://tile.openstreetmap.org/{z}/{x}/{y}.png', OSM_ATTRIBUTION, 19) },
+  { id: 'openfreemap', title: 'OpenFreeMap（向量）', style: 'https://tiles.openfreemap.org/styles/liberty' },
+  {
+    id: 'nlsc-emap',
+    title: '臺灣通用電子地圖',
+    style: rasterStyle('https://wmts.nlsc.gov.tw/wmts/EMAP/default/GoogleMapsCompatible/{z}/{y}/{x}', NLSC_ATTRIBUTION, 19),
+  },
+  {
+    id: 'nlsc-photo',
+    title: '正射影像（國土測繪中心）',
+    style: rasterStyle('https://wmts.nlsc.gov.tw/wmts/PHOTO2/default/GoogleMapsCompatible/{z}/{y}/{x}', NLSC_ATTRIBUTION, 19),
+  },
+];
+
+const prefs = loadPrefs();
+const state = {
+  categories: [],
+  layers: [],
+  categoryOn: new Map(),
+  layerOn: new Map(),
+  data: new Map(), // layer id -> GeoJSON FeatureCollection
+  loading: new Set(),
+  errors: new Map(), // layer id -> message from a failed /api/layers request
+  selected: [], // [{source, id}] highlighted by the open popup
+};
+
+// ---------- preferences (basemap and toggles survive a reload) ----------
+
+function loadPrefs() {
+  try {
+    return { categories: {}, layers: {}, ...JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') };
+  } catch {
+    return { categories: {}, layers: {} };
+  }
+}
+
+function savePrefs() {
+  prefs.categories = Object.fromEntries(state.categoryOn);
+  prefs.layers = Object.fromEntries(state.layerOn);
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    // storage may be unavailable (private mode); preferences are optional
+  }
+}
+
+// ---------- map ----------
+
+const initialBasemap = BASEMAPS.find((b) => b.id === (prefs.basemap || DEFAULT_BASEMAP));
+const map = new maplibregl.Map({
+  container: 'map',
+  style: initialBasemap.style,
+  center: [120.97, 23.7],
+  zoom: 7,
+  hash: true,
+  attributionControl: { compact: true, customAttribution: '圖層資料：giscovery' },
+});
+map.addControl(new maplibregl.NavigationControl({ showCompass: true, visualizePitch: true }), 'top-right');
+map.addControl(new maplibregl.FullscreenControl(), 'top-right');
+map.addControl(
+  new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true }, trackUserLocation: false }),
+  'top-right',
+);
+map.addControl(new maplibregl.ScaleControl({ unit: 'metric', maxWidth: 120 }), 'bottom-left');
+
+class CoordsControl {
+  onAdd(m) {
+    this.el = document.createElement('div');
+    this.el.className = 'maplibregl-ctrl coords';
+    this.reset();
+    this.onMove = (e) => {
+      this.el.textContent = `WGS84　經度 ${e.lngLat.lng.toFixed(6)}　緯度 ${e.lngLat.lat.toFixed(6)}`;
+    };
+    this.onOut = () => this.reset();
+    m.on('mousemove', this.onMove);
+    m.on('mouseout', this.onOut);
+    this.map = m;
+    return this.el;
+  }
+
+  reset() {
+    this.el.textContent = 'WGS84　移動游標以顯示座標';
+  }
+
+  onRemove() {
+    this.map.off('mousemove', this.onMove);
+    this.map.off('mouseout', this.onOut);
+    this.el.remove();
+  }
+}
+map.addControl(new CoordsControl(), 'bottom-left');
+
+// The legend lives in the bottom-right control corner so MapLibre stacks it above the attribution
+// instead of the two overlapping when the attribution expands
+class LegendControl {
+  onAdd() {
+    this.el = document.getElementById('legend');
+    this.el.classList.add('maplibregl-ctrl');
+    return this.el;
+  }
+
+  onRemove() {
+    this.el.remove();
+  }
+}
+map.addControl(new LegendControl(), 'bottom-right');
+
+const sourceId = (layer) => `src-${layer.id}`;
+const family = (layer) => layer.status?.geometry_type || null;
+const layerById = (id) => state.layers.find((l) => l.id === id);
+const layerBySource = (src) => state.layers.find((l) => sourceId(l) === src);
+const effectiveOn = (layer) => Boolean(state.categoryOn.get(layer.category) && state.layerOn.get(layer.id));
+const isClustered = (layer) => layer.cluster && family(layer) === 'point';
+
+function mapLayerDefs(layer) {
+  const src = sourceId(layer);
+  const color = layer.color;
+  const selected = ['boolean', ['feature-state', 'selected'], false];
+  switch (family(layer)) {
+    case 'point': {
+      const defs = [];
+      const point = {
+        id: `${layer.id}-point`,
+        type: 'circle',
+        source: src,
+        paint: {
+          'circle-color': color,
+          'circle-radius': ['case', selected, 8, 5.5],
+          'circle-stroke-color': ['case', selected, '#111111', '#ffffff'],
+          'circle-stroke-width': ['case', selected, 3, 1.5],
+        },
+      };
+      if (isClustered(layer)) {
+        defs.push(
+          {
+            id: `${layer.id}-cluster`,
+            type: 'circle',
+            source: src,
+            filter: ['has', 'point_count'],
+            paint: {
+              'circle-color': color,
+              'circle-opacity': 0.75,
+              'circle-radius': ['step', ['get', 'point_count'], 14, 50, 18, 500, 24],
+              'circle-stroke-color': '#ffffff',
+              'circle-stroke-width': 2,
+            },
+          },
+          {
+            id: `${layer.id}-cluster-count`,
+            type: 'symbol',
+            source: src,
+            filter: ['has', 'point_count'],
+            layout: { 'text-field': ['get', 'point_count_abbreviated'], 'text-font': FONT, 'text-size': 12, 'text-allow-overlap': true },
+            paint: { 'text-color': '#ffffff' },
+          },
+        );
+        point.filter = ['!', ['has', 'point_count']];
+      }
+      defs.push(point);
+      return defs;
+    }
+    case 'line':
+      return [
+        {
+          id: `${layer.id}-line`,
+          type: 'line',
+          source: src,
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: { 'line-color': color, 'line-width': ['case', selected, 5, 2.2] },
+        },
+      ];
+    case 'polygon':
+      return [
+        { id: `${layer.id}-fill`, type: 'fill', source: src, paint: { 'fill-color': color, 'fill-opacity': ['case', selected, 0.55, 0.28] } },
+        { id: `${layer.id}-outline`, type: 'line', source: src, paint: { 'line-color': color, 'line-width': ['case', selected, 3, 1.2] } },
+      ];
+    default:
+      return [];
+  }
+}
+
+// Map layers that respond to hover and click (cluster labels excluded)
+function interactiveLayerIds() {
+  return state.layers
+    .filter(effectiveOn)
+    .flatMap((layer) => mapLayerDefs(layer).filter((d) => d.type !== 'symbol' && !d.id.endsWith('-outline')).map((d) => d.id))
+    .filter((id) => map.getLayer(id));
+}
+
+// (Re)create the overlay sources and layers; needed again after every basemap switch (setStyle drops them)
+function addOverlays() {
+  const ordered = state.layers.filter(family).sort((a, b) => DRAW_ORDER[family(a)] - DRAW_ORDER[family(b)]);
+  for (const layer of ordered) {
+    if (map.getSource(sourceId(layer))) continue;
+    map.addSource(sourceId(layer), {
+      type: 'geojson',
+      data: state.data.get(layer.id) || EMPTY,
+      cluster: isClustered(layer),
+      clusterRadius: 50,
+      clusterMaxZoom: 13,
+    });
+    for (const def of mapLayerDefs(layer)) map.addLayer(def);
+  }
+  state.selected = [];
+  applyVisibility();
+}
+
+function applyVisibility() {
+  for (const layer of state.layers) {
+    const on = effectiveOn(layer);
+    for (const def of mapLayerDefs(layer)) {
+      if (map.getLayer(def.id)) map.setLayoutProperty(def.id, 'visibility', on ? 'visible' : 'none');
+    }
+    if (on) ensureData(layer);
+  }
+  renderTree();
+  renderLegend();
+  savePrefs();
+}
+
+async function ensureData(layer) {
+  if (!family(layer) || state.data.has(layer.id) || state.loading.has(layer.id)) return;
+  state.loading.add(layer.id);
+  state.errors.delete(layer.id);
+  renderTree();
+  try {
+    const res = await fetch(`api/layers/${encodeURIComponent(layer.id)}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const fc = await res.json();
+    state.data.set(layer.id, fc);
+    map.getSource(sourceId(layer))?.setData(fc);
+  } catch (e) {
+    state.errors.set(layer.id, e.message);
+  } finally {
+    state.loading.delete(layer.id);
+    renderTree();
+  }
+}
+
+function zoomToLayer(layer) {
+  const bbox = layer.status?.bbox;
+  if (!bbox) return;
+  state.categoryOn.set(layer.category, true);
+  state.layerOn.set(layer.id, true);
+  applyVisibility();
+  map.fitBounds([[bbox[0], bbox[1]], [bbox[2], bbox[3]]], { padding: 60, maxZoom: 15 });
+}
+
+// ---------- popups and selection ----------
+
+let popup = null;
+
+function setSelection(features) {
+  for (const f of state.selected) {
+    if (map.getSource(f.source)) map.setFeatureState(f, { selected: false });
+  }
+  state.selected = features.map((f) => ({ source: f.source, id: f.id }));
+  for (const f of state.selected) map.setFeatureState(f, { selected: true });
+}
+
+function swatch(layer, kind = family(layer)) {
+  const el = document.createElement('span');
+  el.className = `swatch ${kind || 'point'}`;
+  if (kind === 'polygon') {
+    el.style.borderColor = layer.color;
+    el.style.backgroundColor = `${layer.color}55`;
+  } else {
+    el.style.backgroundColor = layer.color;
+  }
+  return el;
+}
+
+function popupContent(features, total) {
+  const root = document.createElement('div');
+  for (const f of features) {
+    const layer = layerBySource(f.source);
+    const block = document.createElement('div');
+    block.className = 'popup-feature';
+    const title = document.createElement('div');
+    title.className = 'popup-title';
+    title.append(swatch(layer), document.createTextNode(layer.title));
+    const table = document.createElement('table');
+    table.className = 'popup-table';
+    for (const [key, value] of Object.entries(f.properties)) {
+      if (value === null || value === '') continue;
+      const row = table.insertRow();
+      const th = document.createElement('th');
+      th.textContent = key;
+      const td = row.insertCell();
+      td.textContent = typeof value === 'object' ? JSON.stringify(value) : String(value);
+      row.prepend(th);
+    }
+    block.append(title, table);
+    root.append(block);
+  }
+  if (total > features.length) {
+    const more = document.createElement('div');
+    more.className = 'popup-more';
+    more.textContent = `此處共 ${total} 筆圖徵，只顯示最上層 ${features.length} 筆；放大地圖可分開點選。`;
+    root.append(more);
+  }
+  return root;
+}
+
+map.on('click', async (e) => {
+  const layers = interactiveLayerIds();
+  if (!layers.length) return;
+  const pad = 4;
+  const hits = map.queryRenderedFeatures(
+    [
+      [e.point.x - pad, e.point.y - pad],
+      [e.point.x + pad, e.point.y + pad],
+    ],
+    { layers },
+  );
+  if (!hits.length) return;
+
+  const cluster = hits.find((f) => f.properties.cluster);
+  if (cluster) {
+    const zoom = await map.getSource(cluster.source).getClusterExpansionZoom(cluster.properties.cluster_id);
+    map.easeTo({ center: cluster.geometry.coordinates, zoom });
+    return;
+  }
+
+  const seen = new Set();
+  const unique = hits.filter((f) => {
+    const key = `${f.source}:${f.id}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  const shown = unique.slice(0, MAX_POPUP_FEATURES);
+  popup?.remove(); // its close handler clears the old selection, so remove it before selecting
+  setSelection(shown);
+  popup =new maplibregl.Popup({ maxWidth: '380px' }).setLngLat(e.lngLat).setDOMContent(popupContent(shown, unique.length)).addTo(map);
+  popup.on('close', () => setSelection([]));
+});
+
+let hoverFrame = 0;
+map.on('mousemove', (e) => {
+  if (hoverFrame) return;
+  hoverFrame = requestAnimationFrame(() => {
+    hoverFrame = 0;
+    const layers = interactiveLayerIds();
+    const hit = layers.length > 0 && map.queryRenderedFeatures(e.point, { layers }).length > 0;
+    map.getCanvas().style.cursor = hit ? 'pointer' : '';
+  });
+});
+
+// ---------- layer panel ----------
+
+const tree = document.getElementById('layer-tree');
+
+function formatTime(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value || '';
+  return date.toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
+
+function layerMeta(layer) {
+  if (state.loading.has(layer.id)) return '載入中…';
+  const error = state.errors.get(layer.id) || layer.status?.error;
+  if (error) return `無法載入：${error}`;
+  const s = layer.status || {};
+  const parts = [];
+  if (typeof s.feature_count === 'number') parts.push(`${s.feature_count.toLocaleString('zh-TW')} 筆`);
+  if (s.last_modified) parts.push(`更新 ${formatTime(s.last_modified)}`);
+  return parts.join('・');
+}
+
+function renderTree() {
+  if (!state.layers.length) return;
+  const focusedKey = document.activeElement?.dataset?.key;
+  tree.replaceChildren();
+  for (const category of state.categories) {
+    const layers = state.layers.filter((l) => l.category === category.id);
+    const section = document.createElement('section');
+    section.className = `category${state.categoryOn.get(category.id) ? '' : ' off'}`;
+
+    const head = document.createElement('label');
+    head.className = 'category-row';
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = Boolean(state.categoryOn.get(category.id));
+    box.dataset.key = `category:${category.id}`;
+    box.addEventListener('change', () => {
+      state.categoryOn.set(category.id, box.checked);
+      applyVisibility();
+    });
+    const count = document.createElement('span');
+    count.className = 'count';
+    count.textContent = `（${layers.length}）`;
+    head.append(box, document.createTextNode(category.title), count);
+    section.append(head);
+
+    for (const layer of layers) {
+      const error = state.errors.get(layer.id) || layer.status?.error;
+      const row = document.createElement('div');
+      row.className = `layer${error ? ' error' : ''}`;
+      const label = document.createElement('label');
+      const check = document.createElement('input');
+      check.type = 'checkbox';
+      check.checked = Boolean(state.layerOn.get(layer.id));
+      check.disabled = !family(layer);
+      check.dataset.key = `layer:${layer.id}`;
+      check.addEventListener('change', () => {
+        state.layerOn.set(layer.id, check.checked);
+        applyVisibility();
+      });
+      const text = document.createElement('span');
+      text.className = 'layer-text';
+      text.append(document.createTextNode(layer.title));
+      const meta = document.createElement('span');
+      meta.className = 'layer-meta';
+      meta.textContent = layerMeta(layer);
+      text.append(meta);
+      if (layer.note) {
+        const note = document.createElement('span');
+        note.className = 'layer-note';
+        note.textContent = layer.note;
+        text.append(note);
+      }
+      label.append(check, swatch(layer), text);
+
+      const zoom = document.createElement('button');
+      zoom.type = 'button';
+      zoom.className = 'icon-button';
+      zoom.textContent = '⤢';
+      zoom.title = '縮放至圖層範圍';
+      zoom.setAttribute('aria-label', `縮放至「${layer.title}」範圍`);
+      zoom.disabled = !layer.status?.bbox;
+      zoom.dataset.key = `zoom:${layer.id}`;
+      zoom.addEventListener('click', () => zoomToLayer(layer));
+      row.append(label, zoom);
+      section.append(row);
+    }
+    tree.append(section);
+  }
+  if (focusedKey) tree.querySelector(`[data-key="${CSS.escape(focusedKey)}"]`)?.focus();
+}
+
+// ---------- legend ----------
+
+const legendBody = document.getElementById('legend-body');
+
+function renderLegend() {
+  legendBody.replaceChildren();
+  const visible = state.layers.filter((l) => effectiveOn(l) && family(l));
+  if (!visible.length) {
+    const hint = document.createElement('p');
+    hint.className = 'hint';
+    hint.textContent = '尚未開啟任何圖層';
+    legendBody.append(hint);
+    return;
+  }
+  for (const category of state.categories) {
+    const layers = visible.filter((l) => l.category === category.id);
+    if (!layers.length) continue;
+    const group = document.createElement('div');
+    group.className = 'legend-group';
+    group.textContent = category.title;
+    legendBody.append(group);
+    for (const layer of layers) {
+      const item = document.createElement('div');
+      item.className = 'legend-item';
+      item.append(swatch(layer), document.createTextNode(layer.title));
+      legendBody.append(item);
+    }
+  }
+}
+
+// ---------- panel / legend collapse, basemap switcher ----------
+
+function bindCollapse(buttonId, containerId, expandedLabel, collapsedLabel) {
+  const button = document.getElementById(buttonId);
+  const container = document.getElementById(containerId);
+  button.addEventListener('click', () => {
+    const collapsed = container.classList.toggle('collapsed');
+    button.setAttribute('aria-expanded', String(!collapsed));
+    button.textContent = collapsed ? collapsedLabel : expandedLabel;
+  });
+}
+bindCollapse('panel-toggle', 'panel', '⟨', '⟩');
+bindCollapse('legend-toggle', 'legend', '−', '+');
+
+const basemapSelect = document.getElementById('basemap');
+for (const b of BASEMAPS) basemapSelect.add(new Option(b.title, b.id, false, b.id === initialBasemap.id));
+basemapSelect.addEventListener('change', () => {
+  const basemap = BASEMAPS.find((b) => b.id === basemapSelect.value);
+  prefs.basemap = basemap.id;
+  savePrefs();
+  popup?.remove();
+  styleReady = false;
+  map.setStyle(basemap.style, { diff: false });
+});
+
+// Overlays are added once both the style and the catalog are ready, whichever comes last, and again after
+// every basemap switch (setStyle drops them). Tracked with our own flag: map.isStyleLoaded() also waits
+// for tiles, so it can still be false after `style.load` has fired, and the overlays would never be added.
+let styleReady = false;
+map.on('style.load', () => {
+  styleReady = true;
+  if (state.layers.length) addOverlays();
+});
+
+// ---------- startup ----------
+
+async function loadCatalog() {
+  try {
+    const res = await fetch('api/catalog');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const catalog = await res.json();
+    state.categories = catalog.categories;
+    state.layers = catalog.layers;
+    for (const c of state.categories) state.categoryOn.set(c.id, prefs.categories[c.id] ?? true);
+    for (const l of state.layers) state.layerOn.set(l.id, prefs.layers[l.id] ?? l.default_visible);
+    if (styleReady) addOverlays();
+    else applyVisibility(); // starts the data downloads; the style.load handler adds the overlays
+  } catch (e) {
+    tree.replaceChildren();
+    const p = document.createElement('p');
+    p.className = 'hint error-text';
+    p.textContent = `圖層清單載入失敗：${e.message}`;
+    tree.append(p);
+  }
+}
+
+renderLegend();
+loadCatalog();

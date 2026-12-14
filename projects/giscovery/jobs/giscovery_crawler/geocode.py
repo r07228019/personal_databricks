@@ -7,6 +7,8 @@
   Google Geocoding 每月有 10,000 次免費額度，預設上限 9,000 留一點緩衝。
 - 限流：所有 worker 共用一個 RateLimiter（預設每秒 20 次），遇到 OVER_QUERY_LIMIT / HTTP 429
   會指數退避後重試同一個地址，而不是讓整個 run 失敗（限流錯誤不計費，也不寫進快取）。
+- 查詢限定台灣：送出 components=country:TW，Google 只回台灣境內的結果（查不到就是 ZERO_RESULTS）；
+  region=tw 只是偏好，不會排除國外結果（曾把「…七十七號」的地址轉到內蒙古）。
 - API key 只放在 Databricks secret（gis-scope / googlemaps-api-key），錯誤訊息與 log 都不帶 key。
 """
 
@@ -118,6 +120,7 @@ class GoogleGeocoder:
     - OVER_QUERY_LIMIT / HTTP 429：指數退避（2、4、8…秒，最多 60 秒）後重試，最多 rate_limit_retries 次
     - UNKNOWN_ERROR 與連線錯誤：重試 retries 次
     - 其餘錯誤（REQUEST_DENIED、OVER_DAILY_LIMIT 等）直接拋 GeocodeError
+    - country（ISO 3166-1 alpha-2）以 components=country:XX 限制結果所在國家；None 表示不限制
     """
 
     def __init__(
@@ -126,6 +129,7 @@ class GoogleGeocoder:
         *,
         language: str = "zh-TW",
         region: str = "tw",
+        country: str | None = "TW",
         timeout: float = 30,
         retries: int = 3,
         rate_limit_retries: int = 8,
@@ -137,6 +141,10 @@ class GoogleGeocoder:
             raise ValueError("Google Geocoding API key 不可為空")
         self._key = api_key
         self._params = {"language": language, "region": region}
+        if country:
+            # Restricts results to the country; region alone only biases them
+            # (https://developers.google.com/maps/documentation/geocoding/requests-geocoding#component-filtering)
+            self._params["components"] = f"country:{country}"
         self._timeout = timeout
         self._retries = retries
         self._rate_limit_retries = rate_limit_retries

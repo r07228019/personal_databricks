@@ -1,6 +1,6 @@
 # giscovery
 
-從 [app-aws-crawler](https://dev.azure.com/cfhclouddevops/D.tech-GIS2.0/_git/app-aws-crawler) 移植的地理資料爬蟲專案：爬蟲下載 → ETL / 複製 → 地理標準化（GeoParquet），資料放在 `gis.giscovery` 的 Volume。共用的部署、本機開發方式見[根目錄 README](../../README.md)。
+從 [app-aws-crawler](https://dev.azure.com/cfhclouddevops/D.tech-GIS2.0/_git/app-aws-crawler) 移植的地理資料爬蟲專案：爬蟲下載 → ETL / 複製 → 地理標準化（GeoParquet），資料放在 `gis.giscovery` 的 Volume，並以地圖 App 呈現。共用的部署、本機開發方式見[根目錄 README](../../README.md)。
 
 ## Job
 
@@ -29,6 +29,12 @@ projects/giscovery/
 │   ├── cfh-gis20-ddb-crawler-config.jsonl
 │   ├── cfh-gis20-ddb-etl-config.jsonl
 │   └── cfh-gis20-geo-config.jsonl
+├── apps/giscovery_map/          # 地圖 App（見「地圖 App」）
+│   ├── app.py                   # FastAPI：圖層 API 與前端
+│   ├── map_layers.py            # 圖層設定、GeoParquet → GeoJSON、快取
+│   ├── layers.json              # 類別與圖層設定
+│   ├── app.yaml / requirements.txt
+│   └── static/                  # 前端（index.html、app.js、app.css）
 ├── jobs/                        # job 程式；notebook 所在目錄，Databricks 上會自動加進 sys.path
 │   ├── run_crawler.py           # 13 個爬蟲 job 共用的 notebook 進入點（參數 task_name）
 │   ├── run_etl.py               # crawlerEtl job 的 notebook（參數 task_name）
@@ -41,6 +47,7 @@ projects/giscovery/
 │   ├── crawler_etl.job.yml      # 共用的後處理 job（crawlerEtl：ETL 或複製）
 │   ├── geo_normalize.job.yml    # 共用的地理標準化 job（geoNormalize）
 │   ├── update_giscovery_config.job.yml
+│   ├── giscovery_map.app.yml    # 地圖 App
 │   └── crawlers/<task_name>.job.yml   # 13 個爬蟲 job，由 scripts/gen_crawler_jobs.py 產生，不要手改
 ├── scripts/gen_crawler_jobs.py  # 依 jsonl 產生 resources/crawlers/*.job.yml
 └── tests/                       # pytest 單元測試
@@ -113,6 +120,8 @@ Databricks 版新增的階段，原本 AWS 沒有。把各種格式的地理資�
   - `historicalTyphoonFloodArea` 的 KML 用了 `xsi:schemaLocation`，卻沒宣告 `xmlns:xsi`，RustGIS 0.8 會拒讀，所以先補上宣告再讀。
   - `debrisCoverage` 的 `Address` 有 34 筆不是合法 UTF-8（`.cpg` 寫 UTF-8），讀進來會變成 U+FFFD，RustGIS 會在 log 印出 notice。
 - **Geocoding**（`giscovery_crawler/geocode.py`）：
+  - 查詢限定台灣：帶 `components=country:TW`，Google 只回台灣境內的結果，查不到就記為 `ZERO_RESULTS`（`region=tw` 只是偏好，2026-12 曾把國字門牌「七十七號」的地址轉到內蒙古）。
+  - 手動修正座標：直接 `UPDATE` 快取表裡該地址那一筆的 `lon` / `lat`，再重跑該 task 的 `geoNormalize` 或等下次排程。
   - API key 放在 secret scope `gis-scope` 的 `googlemaps-api-key`，由 job 參數 `secret_scope` / `secret_key` 指定。目前用的是 scope 而不是 UC secret，因為 `dbutils` 讀 UC secret 需要 serverless environment 4 以上。
   - 結果存在快取表 `gis.giscovery.geocode_cache`。快取只 append，同一個地址取最新一筆，查過的地址不會重查，`ZERO_RESULTS` 也算查過。
   - 每月（台北時間）最多呼叫 `geocode_monthly_limit` 次，預設 9,000；Google 每月免費額度是 10,000 次。超過的地址延後到下個月再查，這些列暫時不會出現在輸出。`medicalInstituteInfo` 約有 2.4 萬個不重複地址，大約要 3 個月才能補齊。
@@ -179,6 +188,32 @@ jsonl 的 `schedule` 欄位沿用 AWS EventBridge 的 6 欄位 cron（分 時 �
 
 要恢復排程：先解決連線問題（例如改由台灣 IP 連線），再把該 task 從 `PAUSED_TASKS` 移除並重新產生 yml。
 
+## 地圖 App（giscovery-map）
+
+Databricks App `giscovery-map`（bundle resource `giscoveryMap`）：把 geoready 的 GeoParquet 圖層顯示在互動式底圖上。只有有 workspace 權限的人能開啟；網址見 `databricks apps get giscovery-map -p personal` 的 `url`，或 workspace 的 Compute → Apps。
+
+- **功能**：
+  - 底圖可縮放、平移，可切換 OpenStreetMap 標準圖（預設）、OpenFreeMap（向量）、臺灣通用電子地圖、正射影像（國土測繪中心）；選過的底圖會記在瀏覽器，下次開啟沿用。
+  - 指北針（右上，點擊回正北）、比例尺與游標所在位置的 WGS84 經緯度（左下）、全螢幕、定位到我的位置。
+  - 圖層面板依類別（金融、災害、醫療、能源）分組，類別與圖層各有顯示開關（類別關閉時整組隱藏，圖層各自的勾選會保留）；每個圖層顯示圖徵數、geoready 檔案更新時間，並可一鍵縮放到圖層範圍。
+  - 點選圖徵跳出屬性 pop-up（顯示所有非空欄位，同一處重疊時最多列 5 筆）並高亮；ATM、醫事機構這類大量點位會叢集，點叢集放大。
+  - 圖例只列目前顯示的圖層；地圖位置記在網址 hash（可分享），底圖與圖層開關記在瀏覽器（重新整理後保留）。
+- **架構**：FastAPI（`app.py`）讀 geoready 的 GeoParquet，轉成 GeoJSON（座標取到小數 6 位、約 0.1 m）並 gzip 後快取在記憶體；每 5 分鐘（`LAYER_RECHECK_SECONDS`）才檢查一次檔案的 last_modified，有變才重讀，所以每天爬蟲更新後最晚 5 分鐘就會看到新資料。前端是 `static/` 的 MapLibre GL JS 6（從 unpkg 載入，版本固定），不需要建置。
+- **圖層設定**：`apps/giscovery_map/layers.json` 定義類別與圖層（標題、geoready 內的檔案、顏色、是否叢集、預設是否顯示、要隱藏的欄位、備註）。geoNormalize 新增圖層時要在這裡加一筆；測試會檢查 `cfh-gis20-geo-config.jsonl` 的每個 task 都有對應的圖層。
+- **權限**：app 以自己的 service principal 執行，bundle 宣告了 `gis.giscovery.geoready` 的 `READ_VOLUME`（部署時自動授權），`app.yaml` 把 Volume 名稱注入環境變數 `GEOREADY_VOLUME`。
+- **部署**：跟著 bundle 一起部署；`lifecycle.started: true` 讓每次部署都套用新程式並啟動 app。
+- **Geocode 圖層**：醫事機構、再生能源電廠的座標來自 Google Geocoding API，依 Google Maps Platform 條款不應顯示在非 Google 地圖上；目前依個人使用的決定照常顯示，並在圖層旁註明來源。
+- **本機開發**（在 app 目錄執行，需要 `requirements.txt` 的套件）：
+
+  ```bash
+  cd projects/giscovery/apps/giscovery_map
+  # 讀本機目錄（結構同 geoready，可先用 databricks fs cp -r 下載）
+  GEOREADY_LOCAL_DIR=/path/to/geoready python app.py
+  # 或直接讀 Volume（使用 ~/.databrickscfg 的 personal profile）
+  DATABRICKS_CONFIG_PROFILE=personal GEOREADY_VOLUME=gis.giscovery.geoready python app.py
+  # 開 http://localhost:8000
+  ```
+
 ## 新增一支爬蟲
 
 1. 在 `projects/giscovery/config/cfh-gis20-ddb-crawler-config.jsonl` 加一行（至少要有 `task_name`、`category`）。
@@ -189,5 +224,5 @@ jsonl 的 `schedule` 欄位沿用 AWS EventBridge 的 6 欄位 cron（分 時 �
    - data.gov.tw 的搜尋用 `giscovery_crawler.datagov`，HTTP 用 `giscovery_crawler.http`。
 3. `python projects/giscovery/scripts/gen_crawler_jobs.py` 產生 job yml。
 4. 需要 ETL 時：jsonl 設 `"to_etl": "true"`，並在 `cfh-gis20-ddb-etl-config.jsonl` 加同一個 `task_name` 的轉換設定；否則爬完的檔會原封不動複製到 etldestined。
-5. 需要轉成 GeoParquet 時：在 `cfh-gis20-geo-config.jsonl` 加一行（`task_name` + `reader`），再重新產生 job yml。
+5. 需要轉成 GeoParquet 時：在 `cfh-gis20-geo-config.jsonl` 加一行（`task_name` + `reader`），再重新產生 job yml；並在 `apps/giscovery_map/layers.json` 加對應的圖層，地圖 App 才會顯示。
 6. 經 GitHub Actions 部署時會自動跑 `updateGiscoveryConfig`；本機部署則要先手動跑一次，再跑新 job。
