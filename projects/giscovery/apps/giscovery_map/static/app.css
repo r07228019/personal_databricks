@@ -6,10 +6,15 @@
   --accent: #0b6bcb;
   --error: #b42318;
   --shadow: 0 2px 10px rgba(15, 23, 42, 0.18);
-  font-family: system-ui, -apple-system, "Segoe UI", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+  /* Serif stack: Latin in Times, Traditional Chinese in Noto Serif TC / Songti TC (macOS) / PMingLiU (Windows) */
+  --font-serif: "Times New Roman", Times, "Noto Serif TC", "Source Han Serif TC", "Songti TC", PMingLiU, serif;
+  font-family: var(--font-serif);
   font-size: 14px;
   color: var(--text);
 }
+
+/* MapLibre sets its own sans-serif font on the map (controls, popups, attribution); form controls do not inherit by default */
+.maplibregl-map, button, select { font-family: var(--font-serif); }
 
 html, body { margin: 0; height: 100%; }
 #map { position: absolute; inset: 0; }

@@ -6,6 +6,16 @@ const GLYPHS = 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf';
 const FONT = ['Noto Sans Regular'];
 const NLSC_ATTRIBUTION = '<a href="https://maps.nlsc.gov.tw/" target="_blank" rel="noopener">© 內政部國土測繪中心</a>';
 const OSM_ATTRIBUTION = '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors';
+const OSM_TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+// Rudy map online tiles: https://rudymap.tw/developers (attribution text from https://tiles.rudymap.tw/tilejson)
+const RUDY_TILES = 'https://tiles.rudymap.tw/latest/{z}/{x}/{y}@2x.png';
+const RUDY_MIN_ZOOM = 7; // tile zoom; the server answers 400 outside zoom 7-18
+const RUDY_MAX_ZOOM = 18;
+// MapLibre fetches 256 px raster tiles one zoom level above the map zoom, so map zoom 6 already uses z7 tiles
+const RUDY_MIN_MAP_ZOOM = RUDY_MIN_ZOOM - 1;
+const RUDY_ATTRIBUTION =
+  'Map: <a href="https://rudymap.tw/" target="_blank" rel="noopener">Rudy (MOI.OSM Taiwan TOPO)</a> | ' +
+  `${OSM_ATTRIBUTION} | Contours: Taiwan MOI, JAXA AW3D30`;
 const EMPTY = { type: 'FeatureCollection', features: [] };
 const MAX_POPUP_FEATURES = 5;
 const PREFS_KEY = 'giscovery-map-prefs';
@@ -22,10 +32,35 @@ function rasterStyle(tiles, attribution, maxzoom) {
   };
 }
 
+function rudyStyle() {
+  // Rudy map only serves tile zoom 7-18; OSM fills in below that and MapLibre overzooms past 18.
+  // The @2x tiles are 512 px, drawn at tileSize 256 so they stay sharp on high-DPI screens.
+  return {
+    version: 8,
+    glyphs: GLYPHS,
+    sources: {
+      osm: { type: 'raster', tiles: [OSM_TILES], tileSize: 256, maxzoom: 19, attribution: OSM_ATTRIBUTION },
+      basemap: {
+        type: 'raster',
+        tiles: [RUDY_TILES],
+        tileSize: 256,
+        minzoom: RUDY_MIN_ZOOM,
+        maxzoom: RUDY_MAX_ZOOM,
+        attribution: RUDY_ATTRIBUTION,
+      },
+    },
+    layers: [
+      { id: 'osm-low-zoom', type: 'raster', source: 'osm', maxzoom: RUDY_MIN_MAP_ZOOM },
+      { id: 'basemap', type: 'raster', source: 'basemap', minzoom: RUDY_MIN_MAP_ZOOM },
+    ],
+  };
+}
+
 const DEFAULT_BASEMAP = 'osm';
 const BASEMAPS = [
-  { id: 'osm', title: 'OpenStreetMap 標準圖', style: rasterStyle('https://tile.openstreetmap.org/{z}/{x}/{y}.png', OSM_ATTRIBUTION, 19) },
+  { id: 'osm', title: 'OpenStreetMap 標準圖', style: rasterStyle(OSM_TILES, OSM_ATTRIBUTION, 19) },
   { id: 'openfreemap', title: 'OpenFreeMap（向量）', style: 'https://tiles.openfreemap.org/styles/liberty' },
+  { id: 'rudy', title: '魯地圖（登山地形圖）', style: rudyStyle() },
   {
     id: 'nlsc-emap',
     title: '臺灣通用電子地圖',

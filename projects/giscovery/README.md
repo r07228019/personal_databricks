@@ -193,7 +193,8 @@ jsonl 的 `schedule` 欄位沿用 AWS EventBridge 的 6 欄位 cron（分 時 �
 Databricks App `giscovery-map`（bundle resource `giscoveryMap`）：把 geoready 的 GeoParquet 圖層顯示在互動式底圖上。只有有 workspace 權限的人能開啟；網址見 `databricks apps get giscovery-map -p personal` 的 `url`，或 workspace 的 Compute → Apps。
 
 - **功能**：
-  - 底圖可縮放、平移，可切換 OpenStreetMap 標準圖（預設）、OpenFreeMap（向量）、臺灣通用電子地圖、正射影像（國土測繪中心）；選過的底圖會記在瀏覽器，下次開啟沿用。
+  - 底圖可縮放、平移，可切換 OpenStreetMap 標準圖（預設）、OpenFreeMap（向量）、魯地圖（登山地形圖）、臺灣通用電子地圖、正射影像（國土測繪中心）；選過的底圖會記在瀏覽器，下次開啟沿用。
+    - 魯地圖用官方線上圖磚 `tiles.rudymap.tw`（[使用規則](https://rudymap.tw/developers)），圖磚只有縮放層級 7–18：地圖縮小到 6 以下改顯示 OpenStreetMap，放大超過圖磚最大層級則沿用 18 層的圖放大。圖面風格授權為 CC BY-NC-SA 3.0，不可商用；服務沒有 SLA。
   - 指北針（右上，點擊回正北）、比例尺與游標所在位置的 WGS84 經緯度（左下）、全螢幕、定位到我的位置。
   - 圖層面板依類別（金融、災害、醫療、能源）分組，類別與圖層各有顯示開關（類別關閉時整組隱藏，圖層各自的勾選會保留）；每個圖層顯示圖徵數、geoready 檔案更新時間，並可一鍵縮放到圖層範圍。
   - 點選圖徵跳出屬性 pop-up（顯示所有非空欄位，同一處重疊時最多列 5 筆）並高亮；ATM、醫事機構這類大量點位會叢集，點叢集放大。
