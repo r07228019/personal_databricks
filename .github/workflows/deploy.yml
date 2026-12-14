@@ -32,11 +32,11 @@ jobs:
           python-version: "3.12"
       - name: Install test dependencies
         # Tests import every crawler module, so their third-party imports must be installed here too
-        # (keep in sync with `dependencies` in scripts/gen_crawler_jobs.py). rustgis/pyarrow run the
-        # RustGIS-backed geo tests (keep the rustgis pin in sync with resources/geo_normalize.job.yml)
+        # (keep in sync with `dependencies` in projects/giscovery/scripts/gen_crawler_jobs.py). rustgis/pyarrow run the
+        # RustGIS-backed geo tests (keep the rustgis pin in sync with projects/giscovery/resources/geo_normalize.job.yml)
         run: pip install pytest requests pandas beautifulsoup4 paramiko rustgis==0.8.0 pyarrow
       - name: Check generated job yml is in sync with jsonl
-        run: python scripts/gen_crawler_jobs.py --check
+        run: python projects/giscovery/scripts/gen_crawler_jobs.py --check
       - name: Run pytest
         run: pytest
 
@@ -74,10 +74,10 @@ jobs:
           set -euo pipefail
           ROOT=$(databricks bundle summary -t "$BUNDLE_TARGET" -o json | python3 -c 'import json,sys; print(json.load(sys.stdin)["workspace"]["root_path"])')
           echo "bundle root: $ROOT"
-          echo "====== ls resources/ ======"
-          databricks workspace list "$ROOT/files/resources"
-          echo "====== ls src/jobs ======"
-          databricks workspace list "$ROOT/files/src/jobs"
+          echo "====== ls projects/ ======"
+          databricks workspace list "$ROOT/files/projects"
+          echo "====== ls projects/giscovery/jobs ======"
+          databricks workspace list "$ROOT/files/projects/giscovery/jobs"
           echo "====== jobs ======"
           databricks bundle summary -t "$BUNDLE_TARGET"
 

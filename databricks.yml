@@ -1,34 +1,23 @@
 bundle:
   name: personal_databricks
 
+# 每個專案放在 projects/<專案>/：project.yml 放該專案專用的 variables，resources/ 放 job / app 定義。
+# 新增專案時照同樣結構建立即可，不必修改這裡。
 include:
-  - resources/*.yml
-  - resources/giscovery/*.yml
+  - projects/*/project.yml
+  - projects/*/resources/*.yml
+  - projects/*/resources/*/*.yml
 
 # workspace host 不寫在這裡：本機用 `--profile personal`、GitHub Actions 用 DATABRICKS_HOST / DATABRICKS_TOKEN 環境變數。
 # 這取代了 reference pipeline 裡 sed 置換 <CDL_WORKSPACE_HOST> 的步驟，repo 內不留任何環境相關的值。
+# 跨專案共用的 variables；專案專用的放在 projects/<專案>/project.yml
 variables:
   catalog:
     description: Unity Catalog catalog 名稱（所有 job 共用）
     default: gis
-  giscovery_schema:
-    description: giscovery 設定表與 Volume 所在的 schema
-    default: giscovery
-  crawlersink_volume:
-    description: 爬蟲下載檔案存放的 Volume
-    default: crawlersink
-  etldestined_volume:
-    description: ETL 結果存放的 Volume（對應原本的 etldestined S3 bucket）
-    default: etldestined
-  geoready_volume:
-    description: 地理標準化結果（EPSG:4326 GeoParquet）存放的 Volume，run_geo 會自動建立
-    default: geoready
   log_schema:
-    description: 執行紀錄（log 表）所在的 schema，表與 view 由 updateGiscoveryConfig 建立
+    description: 各專案執行紀錄（log 表）共用的 schema
     default: log
-  giscovery_log_table:
-    description: giscovery 爬蟲 / ETL / geoNormalize 的執行紀錄表（每個 task run 一筆 START、一筆 END）
-    default: ${var.catalog}.${var.log_schema}.giscovery_run_log
   run_as_user:
     description: 執行 job 的使用者（以部署者本人執行，不使用 service principal）
     default: ${workspace.current_user.userName}
