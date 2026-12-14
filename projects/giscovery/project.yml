@@ -1,0 +1,18 @@
+# giscovery 專案專用的 bundle variables（由 databricks.yml 的 include 載入）。
+# catalog、log_schema、run_as_user、notification_email 等跨專案共用的 variables 定義在 databricks.yml。
+variables:
+  giscovery_schema:
+    description: giscovery 設定表與 Volume 所在的 schema
+    default: giscovery
+  crawlersink_volume:
+    description: 爬蟲下載檔案存放的 Volume
+    default: crawlersink
+  etldestined_volume:
+    description: ETL 結果存放的 Volume（對應原本的 etldestined S3 bucket）
+    default: etldestined
+  geoready_volume:
+    description: 地理標準化結果（EPSG:4326 GeoParquet）存放的 Volume，run_geo 會自動建立
+    default: geoready
+  giscovery_log_table:
+    description: giscovery 爬蟲 / ETL / geoNormalize 的執行紀錄表（每個 task run 一筆 START、一筆 END）
+    default: ${var.catalog}.${var.log_schema}.giscovery_run_log
