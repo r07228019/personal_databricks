@@ -2,11 +2,10 @@
 
 個人 Databricks workspace 的 job 集合，以 Databricks Asset Bundle（DAB）管理、GitHub Actions 部署。
 
-目前有五類 job：
+目前有四類 job，都屬於 giscovery 專案：
 
 | 類別 | Job | 內容 |
 |---|---|---|
-| cwa | `dailyCWATemperatureMap` | 每天 18:00（台北）抓中央氣象署當天 13:00 的溫度分布圖到 UC Volume |
 | giscovery | `<task_name>` × 13（如 `cathayATM`、`debrisCoverage`） | 從 [app-aws-crawler](https://dev.azure.com/cfhclouddevops/D.tech-GIS2.0/_git/app-aws-crawler) 移植的 13 支爬蟲，各自排程、各自一個 job，下載檔案到 UC Volume |
 | giscovery | `crawlerEtl` | 爬蟲的後處理（移植自原本的 glue-trigger Lambda 與 Glue job），每支爬蟲 job 爬完後觸發，可多個 run 並行：`to_etl=true` 做 ETL，其餘原封不動複製到 etldestined |
 | giscovery | `geoNormalize` | 地理標準化層：crawlerEtl 完成後觸發，用 [RustGIS](https://github.com/opengeos/RustGIS) 把 etldestined 的地理資料轉成 EPSG:4326 GeoParquet 到 geoready；只有地址的資料以 Google Geocoding 轉座標 |
@@ -16,7 +15,7 @@ Job 命名一律用 lowerCamelCase、不加專案前綴（爬蟲 job 直接沿�
 
 | Tag | 值 |
 |---|---|
-| `project-name` | `giscovery` / `cwa` |
+| `project-name` | `giscovery` |
 | `job-type` | `crawler` / `etl` / `geo` / `config` |
 | `category`、`task_name` | 只有 giscovery 爬蟲有，來自 jsonl（如 `geo` / `medical`） |
 
@@ -26,14 +25,12 @@ Job 命名一律用 lowerCamelCase、不加專案前綴（爬蟲 job 直接沿�
 .
 ├── databricks.yml                  # bundle 定義（target: prod）
 ├── resources/
-│   ├── daily_cwa_temperature_map.job.yml
 │   ├── crawler_etl.job.yml          # 共用的後處理 job（crawlerEtl：ETL 或複製）
 │   ├── geo_normalize.job.yml        # 共用的地理標準化 job（geoNormalize）
 │   ├── update_giscovery_config.job.yml
 │   └── giscovery/<task_name>.job.yml   # 13 個爬蟲 job，由 scripts/gen_crawler_jobs.py 產生
-├── common/                          # 跨 job 共用模組（config 讀取、HTTP 重試、Volume 寫檔、執行紀錄 run_log）
+├── common/                          # 跨 job 共用模組（Volume 寫檔 storage、執行紀錄 run_log）
 ├── src/jobs/
-│   ├── test/DailyCWATemperatureMap/ # CWA 溫度圖 job（notebook + config.json + 專屬套件；catalog 由 job 參數傳入）
 │   ├── giscovery/
 │   │   ├── run_crawler.py           # 13 個爬蟲 job 共用的 notebook 進入點（參數 task_name）
 │   │   ├── run_etl.py               # crawlerEtl job 的 notebook（參數 task_name）
@@ -128,7 +125,7 @@ Databricks 版新增的階段，原本 AWS 沒有。把各種格式的地理資�
 
 ### 執行紀錄（log 表）
 
-crawl、etl（含 copy）、geo 三支 notebook 每次執行都會寫進 `gis.log.giscovery_run_log`（`common/run_log.py`），`dailyCWATemperatureMap` 不在範圍內。
+crawl、etl（含 copy）、geo 三支 notebook 每次執行都會寫進 `gis.log.giscovery_run_log`（`common/run_log.py`）。
 
 - **兩筆一組、只 append**：開始寫一筆 `status=RUNNING`，結束在 `finally` 再寫一筆 `SUCCEEDED` / `FAILED`；兩筆的 `run_key` 相同。多個 run 同時寫也不會有 Delta 衝突。被取消、逾時的 run 若來不及寫結束那筆，只會留下 RUNNING（來得及的話記成 FAILED）。
 - **最新狀態**：`gis.log.v_giscovery_run_log_latest` 每個 `run_key` 只取一筆，有結束那筆就取結束那筆，並算出 `attempt`。
@@ -218,7 +215,7 @@ databricks bundle run cathayATM -t prod -p personal
 
 bundle 部署的位置（`.bundle/personal_databricks/prod/files`）是一般 workspace 資料夾，不是 Git folder，Databricks 只會自動把 notebook 所在目錄加進 `sys.path`，不會加 repo 根目錄（[官方說明](https://docs.databricks.com/aws/en/files/workspace-modules)）。
 
-所以凡是要 import `common` 的 notebook，都要有 job parameter `repo_root`（預設 `${workspace.file_path}`），並在第一個程式 cell 把它加進 `sys.path`；`repo_root` 空白時改由 notebook 位置往上推算。現有做法見 `run_crawler.py` 與 `daily_cwa_temperature_map.py`，新增 job 時比照辦理。
+所以凡是要 import `common` 的 notebook，都要有 job parameter `repo_root`（預設 `${workspace.file_path}`），並在第一個程式 cell 把它加進 `sys.path`；`repo_root` 空白時改由 notebook 位置往上推算。現有做法見 `run_crawler.py`，新增 job 時比照辦理。
 
 ## 部署（GitHub Actions）
 
