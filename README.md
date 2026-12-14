@@ -6,7 +6,7 @@
 
 | 專案 | 內容 | 說明文件 |
 |---|---|---|
-| giscovery | 13 支地理資料爬蟲 → ETL / 複製 → 地理標準化（GeoParquet），含設定同步與執行紀錄（log 表） | [projects/giscovery/README.md](projects/giscovery/README.md) |
+| giscovery | 13 支地理資料爬蟲 → ETL / 複製 → 地理標準化（GeoParquet），含設定同步、執行紀錄（log 表）與地圖 App（`giscovery-map`） | [projects/giscovery/README.md](projects/giscovery/README.md) |
 
 ## 目錄結構
 
@@ -32,18 +32,19 @@
 ## 新增專案
 
 1. 建立 `projects/<專案>/`，照上面的結構放 `project.yml`、`jobs/`、`resources/`、`tests/`。`databricks.yml` 的 `include` 與 `pytest.ini` 的 `testpaths` 都用 glob 自動納入，不用改。
-2. `pytest.ini` 的 `pythonpath` 加上 `projects/<專案>/jobs`，讓測試能 import 專案的套件（與 Databricks 上 notebook 目錄自動加進 `sys.path` 的行為一致）。
+2. `pytest.ini` 的 `pythonpath` 加上 `projects/<專案>/jobs`（有 app 的話再加 `projects/<專案>/apps/<app>`），讓測試能 import 專案的套件（與 Databricks 上 notebook / app 目錄是工作目錄的行為一致）。
 3. 跨專案共用的 variables（`catalog`、`log_schema`、`run_as_user`、`notification_email`）放 `databricks.yml`；只有該專案用的放 `projects/<專案>/project.yml`，名稱加專案前綴避免衝突（例如 `giscovery_schema`）。
 4. Job 命名用 lowerCamelCase、不加專案前綴，以 tag `project-name: <專案>` 區分。bundle 的 resource key 在整個 repo 內不可重複。
 5. 只給單一專案用的程式放專案的 `jobs/`；確定有第二個專案要用時才移到 `common/`。
-6. 專案若需要額外的部署步驟（例如 giscovery 部署後要跑 `updateGiscoveryConfig`），加在 `.github/workflows/deploy.yml` 的 `deploy` job 最後。
+6. Databricks App 放 `projects/<專案>/apps/<app>/`（含 `app.yaml`、`requirements.txt`），在 `resources/` 定義 app resource 並設 `lifecycle.started: true`，否則 `bundle deploy` 只上傳程式、不會啟動 app（[說明](https://docs.databricks.com/aws/en/dev-tools/bundles/resources#apps)）。app 讀寫的 UC 資源用 app resource 宣告，部署時會自動授權給 app 的 service principal。
+7. 專案若需要額外的部署步驟（例如 giscovery 部署後要跑 `updateGiscoveryConfig`），加在 `.github/workflows/deploy.yml` 的 `deploy` job 最後。
 
 ## 本機開發
 
 ```bash
 # 單元測試（不需要 Databricks）；套件清單與 .github/workflows/deploy.yml 的 test job 相同
 # rustgis 需要 Python 3.12 以上；沒裝的話 RustGIS 相關測試會 skip
-pip install pytest requests pandas beautifulsoup4 paramiko rustgis==0.8.0 pyarrow
+pip install pytest requests pandas beautifulsoup4 paramiko rustgis==0.8.0 pyarrow shapely==2.2.0 fastapi==0.168.0 httpx
 pytest
 
 # 驗證 / 預覽 / 部署 / 執行（profile 由 ~/.databrickscfg 決定）
@@ -54,7 +55,7 @@ databricks bundle run updateGiscoveryConfig -t prod -p personal
 databricks bundle run cathayATM -t prod -p personal
 ```
 
-`pytest.ini` 的 `pythonpath` 模擬 Databricks 上的 import 行為（repo 根目錄 + 各專案的 `jobs/`）；新增專案時記得加進去。
+`pytest.ini` 的 `pythonpath` 模擬 Databricks 上的 import 行為（repo 根目錄 + 各專案的 `jobs/` + 各 app 目錄）；新增專案或 app 時記得加進去。
 
 ### notebook 如何 import `common`
 

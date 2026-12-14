@@ -1,0 +1,7 @@
+# Databricks Apps runtime config（bundle 的 app resource 未設 config，由這個檔決定啟動方式與環境變數）
+command: ["python", "app.py"]
+env:
+  # catalog.schema.volume of the geoready Volume, injected from the app resource named "geoready"
+  # (projects/giscovery/resources/giscovery_map.app.yml)
+  - name: GEOREADY_VOLUME
+    valueFrom: geoready

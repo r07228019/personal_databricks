@@ -1,0 +1,76 @@
+{
+  "categories": [
+    {"id": "finance", "title": "金融"},
+    {"id": "disaster", "title": "災害"},
+    {"id": "medical", "title": "醫療"},
+    {"id": "energy", "title": "能源"}
+  ],
+  "layers": [
+    {
+      "id": "cathayATM",
+      "category": "finance",
+      "title": "國泰世華 ATM",
+      "file": "cathayATM/cathayATM.parquet",
+      "color": "#0b8a5a",
+      "cluster": true,
+      "default_visible": true
+    },
+    {
+      "id": "debrisCoverage",
+      "category": "disaster",
+      "title": "土石流潛勢溪流影響範圍",
+      "file": "debrisCoverage/debrisCoverage.parquet",
+      "color": "#d35400"
+    },
+    {
+      "id": "debrisStream",
+      "category": "disaster",
+      "title": "土石流潛勢溪流",
+      "file": "debrisStream/debrisStream.parquet",
+      "color": "#8e44ad"
+    },
+    {
+      "id": "geoSensitiveArea",
+      "category": "disaster",
+      "title": "地質敏感區",
+      "file": "geoSensitiveArea/geoSensitiveArea.parquet",
+      "color": "#7f6000"
+    },
+    {
+      "id": "historicalTyphoonFloodArea_polygons",
+      "category": "disaster",
+      "title": "歷年颱風淹水範圍",
+      "file": "historicalTyphoonFloodArea/historicalTyphoonFloodArea_polygons.parquet",
+      "color": "#1f6fd1",
+      "hidden_fields": ["description", "style"],
+      "default_visible": true
+    },
+    {
+      "id": "historicalTyphoonFloodArea_points",
+      "category": "disaster",
+      "title": "歷年颱風淹水點位",
+      "file": "historicalTyphoonFloodArea/historicalTyphoonFloodArea_points.parquet",
+      "color": "#0b3d91",
+      "hidden_fields": ["style"],
+      "default_visible": true
+    },
+    {
+      "id": "medicalInstituteInfo",
+      "category": "medical",
+      "title": "醫事機構",
+      "file": "medicalInstituteInfo/medicalInstituteInfo.parquet",
+      "color": "#c0392b",
+      "cluster": true,
+      "note": "座標由 Google Geocoding API 依地址轉換"
+    },
+    {
+      "id": "renewableEnergyPlant",
+      "category": "energy",
+      "title": "再生能源電廠",
+      "file": "renewableEnergyPlant/renewableEnergyPlant.parquet",
+      "color": "#e6a700",
+      "default_visible": true,
+      "note": "座標由 Google Geocoding API 依地址轉換"
+    }
+  ]
+}

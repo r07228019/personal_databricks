@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>giscovery 地圖</title>
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@6.22.0/dist/maplibre-gl.css">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <div id="map"></div>
+
+  <aside id="panel" class="panel">
+    <header class="panel-header">
+      <h1>Giscovery 圖層</h1>
+      <button id="panel-toggle" class="icon-button" type="button" aria-expanded="true" aria-controls="panel-body" title="收合圖層面板">⟨</button>
+    </header>
+    <div id="panel-body" class="panel-body">
+      <label class="basemap">
+        <span>底圖</span>
+        <select id="basemap"></select>
+      </label>
+      <div id="layer-tree" class="layer-tree" aria-live="polite">
+        <p class="hint">載入圖層清單…</p>
+      </div>
+    </div>
+  </aside>
+
+  <section id="legend" class="legend" aria-label="圖例">
+    <header class="legend-header">
+      <h2>圖例</h2>
+      <button id="legend-toggle" class="icon-button" type="button" aria-expanded="true" aria-controls="legend-body" title="收合圖例">−</button>
+    </header>
+    <div id="legend-body" class="legend-body"></div>
+  </section>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

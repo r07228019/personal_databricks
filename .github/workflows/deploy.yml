@@ -33,8 +33,10 @@ jobs:
       - name: Install test dependencies
         # Tests import every crawler module, so their third-party imports must be installed here too
         # (keep in sync with `dependencies` in projects/giscovery/scripts/gen_crawler_jobs.py). rustgis/pyarrow run the
-        # RustGIS-backed geo tests (keep the rustgis pin in sync with projects/giscovery/resources/geo_normalize.job.yml)
-        run: pip install pytest requests pandas beautifulsoup4 paramiko rustgis==0.8.0 pyarrow
+        # RustGIS-backed geo tests (keep the rustgis pin in sync with projects/giscovery/resources/geo_normalize.job.yml).
+        # shapely/fastapi/httpx run the giscovery map app tests (keep pins in sync with
+        # projects/giscovery/apps/giscovery_map/requirements.txt)
+        run: pip install pytest requests pandas beautifulsoup4 paramiko rustgis==0.8.0 pyarrow shapely==2.2.0 fastapi==0.168.0 httpx
       - name: Check generated job yml is in sync with jsonl
         run: python projects/giscovery/scripts/gen_crawler_jobs.py --check
       - name: Run pytest
