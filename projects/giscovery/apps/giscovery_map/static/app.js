@@ -530,6 +530,87 @@ function renderLegend() {
   }
 }
 
+// ---------- place search (OSM Nominatim via /api/search; queried on submit only, per its usage policy) ----------
+
+const searchForm = document.getElementById('search');
+const searchInput = document.getElementById('search-input');
+const searchButton = document.getElementById('search-button');
+const searchResults = document.getElementById('search-results');
+let searchMarker = null;
+
+function showSearchHint(text, isError = false) {
+  const p = document.createElement('p');
+  p.className = `hint${isError ? ' error-text' : ''}`;
+  p.textContent = text;
+  searchResults.replaceChildren(p);
+  searchResults.hidden = false;
+}
+
+function goToPlace(place) {
+  const [west, south, east, north] = place.bbox;
+  // Long-distance flights (e.g. Taipei -> Paris) would animate for ~10 s; maxDuration makes those jump instead
+  map.fitBounds([[west, south], [east, north]], { padding: 60, maxZoom: 17, maxDuration: 3000 });
+  searchMarker?.remove();
+  searchMarker = new maplibregl.Marker({ color: '#d1242f' })
+    .setLngLat([place.lon, place.lat])
+    .setPopup(new maplibregl.Popup({ offset: 30, maxWidth: '320px' }).setText(place.name))
+    .addTo(map);
+}
+
+function renderSearchResults(results) {
+  if (!results.length) {
+    showSearchHint('查無結果，試試更完整的名稱或地址');
+    return;
+  }
+  searchResults.replaceChildren();
+  for (const place of results) {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'search-result';
+    const kind = document.createElement('span');
+    kind.className = 'layer-meta';
+    kind.textContent = place.kind;
+    item.append(document.createTextNode(place.name), kind);
+    item.addEventListener('click', () => goToPlace(place));
+    searchResults.append(item);
+  }
+  const credit = document.createElement('div');
+  credit.className = 'search-attribution';
+  credit.innerHTML = `搜尋：Nominatim ${OSM_ATTRIBUTION}`;
+  searchResults.append(credit);
+  searchResults.hidden = false;
+  goToPlace(results[0]);
+}
+
+searchForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const q = searchInput.value.trim();
+  if (!q) return;
+  searchButton.disabled = true;
+  showSearchHint('搜尋中…');
+  try {
+    const res = await fetch(`api/search?q=${encodeURIComponent(q)}`);
+    if (!res.ok) {
+      const detail = await res.json().then((b) => b.detail, () => null);
+      throw new Error(typeof detail === 'string' ? detail : `HTTP ${res.status}`);
+    }
+    renderSearchResults((await res.json()).results);
+  } catch (err) {
+    showSearchHint(`搜尋失敗：${err.message}`, true);
+  } finally {
+    searchButton.disabled = false;
+  }
+});
+
+// Clearing the box (Esc or the native clear button) hides the results and the marker
+searchInput.addEventListener('input', () => {
+  if (searchInput.value) return;
+  searchResults.hidden = true;
+  searchResults.replaceChildren();
+  searchMarker?.remove();
+  searchMarker = null;
+});
+
 // ---------- panel / legend collapse, basemap switcher ----------
 
 function bindCollapse(buttonId, containerId, expandedLabel, collapsedLabel) {
