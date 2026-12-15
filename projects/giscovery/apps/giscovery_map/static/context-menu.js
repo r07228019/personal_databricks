@@ -1,7 +1,8 @@
 // A context menu for list rows. Opens on right click, the context-menu key / Shift+F10, and a touch long press.
 // Both the keys and touch are handled here rather than left to the browser's contextmenu event: macOS has no
 // context-menu key behaviour for Shift+F10, and iOS Safari fires no contextmenu event for a long press.
-// Items: { label, icon (inline SVG), disabled, action } or the string 'separator'.
+// Items: { label, icon (inline SVG), disabled, checked, action } or the string 'separator'. Items with a boolean
+// `checked` are radio items (one choice out of the menu, e.g. the theme).
 
 const LONG_PRESS_MS = 500;
 const LONG_PRESS_TOLERANCE = 8; // px a finger may drift before the press stops counting as a long press
@@ -52,7 +53,12 @@ export class ContextMenu {
       }
       const button = document.createElement('button');
       button.type = 'button';
-      button.setAttribute('role', 'menuitem');
+      if (typeof item.checked === 'boolean') {
+        button.setAttribute('role', 'menuitemradio');
+        button.setAttribute('aria-checked', String(item.checked));
+      } else {
+        button.setAttribute('role', 'menuitem');
+      }
       button.disabled = Boolean(item.disabled);
       button.innerHTML = item.icon || '';
       button.append(document.createTextNode(item.label));
@@ -68,7 +74,7 @@ export class ContextMenu {
     const { width, height } = this.el.getBoundingClientRect();
     this.el.style.left = `${Math.max(VIEWPORT_MARGIN, Math.min(x, window.innerWidth - width - VIEWPORT_MARGIN))}px`;
     this.el.style.top = `${Math.max(VIEWPORT_MARGIN, Math.min(y, window.innerHeight - height - VIEWPORT_MARGIN))}px`;
-    this.buttons[0]?.focus();
+    (this.el.querySelector('[aria-checked="true"]:not(:disabled)') || this.buttons[0])?.focus();
   }
 
   close(restoreFocus = true) {
