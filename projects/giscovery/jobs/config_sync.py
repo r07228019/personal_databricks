@@ -5,10 +5,10 @@ from dataclasses import dataclass
 
 # Delta table 名稱 → 專案 config/ 底下的 jsonl 檔名（沿用原本 DynamoDB table 的檔名）
 TABLE_FILES = {
-    "crawler_config": "cfh-gis20-ddb-crawler-config.jsonl",
-    "etl_config": "cfh-gis20-ddb-etl-config.jsonl",
+    "crawler_config": "crawler-config.jsonl",
+    "etl_config": "etl-config.jsonl",
     # 地理標準化（run_geo）的設定，Databricks 版新增，原本 AWS 沒有
-    "geo_config": "cfh-gis20-geo-config.jsonl",
+    "geo_config": "geo-config.jsonl",
 }
 
 KEY_FIELD = "task_name"

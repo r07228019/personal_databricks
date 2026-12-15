@@ -10,7 +10,7 @@
 - schedule_enabled 為 "false" 的 task 排程 PAUSED
 - 每支都有 etl task：crawl 成功後以 Run Job task 觸發共用的 crawlerEtl job（只帶 task_name），
   由 crawlerEtl 依 to_etl 決定做 ETL 或原封不動複製到 etldestined，取代原本 S3 事件 → glue-trigger Lambda 的串接
-- cfh-gis20-geo-config.jsonl 有列的 task 再加一個 geo task：etl 成功後觸發 geoNormalize，轉成 EPSG:4326 GeoParquet
+- geo-config.jsonl 有列的 task 再加一個 geo task：etl 成功後觸發 geoNormalize，轉成 EPSG:4326 GeoParquet
 - 執行紀錄（common/run_log.py）：每支 job 都帶 log_table / code_version 參數，etl / geo task 另帶
   upstream_run_id={{job.run_id}} 串起同一批資料（job / run id 等上下文由 notebook 執行時自己讀）
 - PAUSED_TASKS 裡的 task 不論 jsonl 怎麼寫都 PAUSED，暫停原因會一併寫進 job 的 description
@@ -28,8 +28,8 @@ sys.path.insert(0, str(PROJECT_DIR / "jobs"))
 
 from giscovery_crawler.schedule import eventbridge_to_quartz  # noqa: E402
 
-JSONL_PATH = PROJECT_DIR / "config" / "cfh-gis20-ddb-crawler-config.jsonl"
-GEO_JSONL_PATH = PROJECT_DIR / "config" / "cfh-gis20-geo-config.jsonl"
+JSONL_PATH = PROJECT_DIR / "config" / "crawler-config.jsonl"
+GEO_JSONL_PATH = PROJECT_DIR / "config" / "geo-config.jsonl"
 OUTPUT_DIR = PROJECT_DIR / "resources" / "crawlers"
 # Relative to OUTPUT_DIR, where the generated yml lives
 NOTEBOOK_PATH = "../../jobs/run_crawler.py"
@@ -52,7 +52,7 @@ PAUSED_TASKS = {
     ),
 }
 HEADER = (
-    "# 由 projects/giscovery/scripts/gen_crawler_jobs.py 依 projects/giscovery/config/cfh-gis20-ddb-crawler-config.jsonl\n"
+    "# 由 projects/giscovery/scripts/gen_crawler_jobs.py 依 projects/giscovery/config/crawler-config.jsonl\n"
     "# 自動產生，不要手改；改 jsonl 後在 repo 根目錄執行 `python projects/giscovery/scripts/gen_crawler_jobs.py`。\n"
 )
 

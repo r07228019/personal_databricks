@@ -1,4 +1,4 @@
-# 對應 Azure DevOps Classic Release「[Old] Lab Deploy」的流程，改成 GitHub Actions：
+# 對應原本 release pipeline 的部署流程，改成 GitHub Actions：
 #   Python 環境 → Databricks CLI（固定版本）→ 認證 → validate → deploy --force-lock → 檢查部署結果 → 清理
 #   最後再執行 updateGiscoveryConfig 並等它完成，同步失敗則整個部署視為失敗；接著以 bundle run 部署 app 的新程式
 # 差異：

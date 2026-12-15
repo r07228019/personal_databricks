@@ -6,7 +6,7 @@ from giscovery_crawler import runner
 
 PROJECT_DIR = Path(__file__).resolve().parents[1]
 CRAWLERS_DIR = PROJECT_DIR / "jobs" / "crawlers"
-JSONL_PATH = PROJECT_DIR / "config" / "cfh-gis20-ddb-crawler-config.jsonl"
+JSONL_PATH = PROJECT_DIR / "config" / "crawler-config.jsonl"
 
 
 def _task_names():

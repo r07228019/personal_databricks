@@ -66,13 +66,13 @@ bundle 部署的位置（`.bundle/personal_databricks/prod/files`）是一般 wo
 
 ## 部署（GitHub Actions）
 
-`.github/workflows/deploy.yml` 對應原本 Azure DevOps Classic Release「[Old] Lab Deploy」的流程：
+`.github/workflows/deploy.yml` 對應原本 release pipeline 的部署流程：
 
 | Release 步驟 | GitHub Actions |
 |---|---|
 | Python / Databricks CLI 環境確認 | `databricks/setup-cli` 固定 `DATABRICKS_CLI_VERSION` |
 | Auth（SP 換 OAuth token 寫 `.databrickscfg`） | 改用 GitHub Secrets `DATABRICKS_HOST` / `DATABRICKS_TOKEN`（個人帳號 PAT），CLI 直接讀環境變數 |
-| Substitute（sed 置換 `<CDL_*>` 佔位符） | 不需要：host 不寫在 `databricks.yml`，`run_as` 與通知信箱由 `${workspace.current_user}` 推得 |
+| Substitute（sed 置換環境佔位符） | 不需要：host 不寫在 `databricks.yml`，`run_as` 與通知信箱由 `${workspace.current_user}` 推得 |
 | Validate / Deploy `--force-lock` | 相同 |
 | Check Deploy（`workspace list`） | 相同，路徑改由 `bundle summary` 取得 |
 | Clean up | 不需要（runner 用完即丟） |
@@ -96,4 +96,3 @@ bundle 部署的位置（`.bundle/personal_databricks/prod/files`）是一般 wo
 - [Databricks Asset Bundles](https://docs.databricks.com/aws/en/dev-tools/bundles/)
 - [Bundle authentication](https://docs.databricks.com/aws/en/dev-tools/bundles/authentication)
 - [Run a CI/CD workflow with a bundle and GitHub Actions](https://docs.databricks.com/aws/en/dev-tools/bundles/ci-cd-bundles)
-- 原始爬蟲專案：[app-aws-crawler](https://dev.azure.com/cfhclouddevops/D.tech-GIS2.0/_git/app-aws-crawler)

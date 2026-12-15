@@ -1,4 +1,4 @@
-# 由 projects/giscovery/scripts/gen_crawler_jobs.py 依 projects/giscovery/config/cfh-gis20-ddb-crawler-config.jsonl
+# 由 projects/giscovery/scripts/gen_crawler_jobs.py 依 projects/giscovery/config/crawler-config.jsonl
 # 自動產生，不要手改；改 jsonl 後在 repo 根目錄執行 `python projects/giscovery/scripts/gen_crawler_jobs.py`。
 
 resources:

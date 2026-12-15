@@ -15,7 +15,7 @@ from giscovery_crawler.geo import (
     stale_outputs,
 )
 
-GEO_JSONL = Path(__file__).resolve().parents[1] / "config" / "cfh-gis20-geo-config.jsonl"
+GEO_JSONL = Path(__file__).resolve().parents[1] / "config" / "geo-config.jsonl"
 
 
 def test_repo_geo_config_is_valid():
