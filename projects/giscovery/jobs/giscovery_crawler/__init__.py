@@ -1,4 +1,4 @@
-"""giscovery 爬蟲共用邏輯（從 app-aws-crawler 的 Lambda 版本移植到 Databricks）。
+"""giscovery 爬蟲共用邏輯（從原本 AWS Lambda 版本移植到 Databricks）。
 
 - config：從 Delta table 讀取單一 task 的設定
 - sink：把下載內容寫進 UC Volume（取代原本的 S3 bucket）

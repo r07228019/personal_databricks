@@ -23,7 +23,7 @@ from map_layers import (  # noqa: E402
 
 PROJECT_DIR = Path(__file__).resolve().parents[1]
 APP_DIR = PROJECT_DIR / "apps" / "giscovery_map"
-GEO_JSONL = PROJECT_DIR / "config" / "cfh-gis20-geo-config.jsonl"
+GEO_JSONL = PROJECT_DIR / "config" / "geo-config.jsonl"
 
 
 def make_parquet(geoms, **columns) -> bytes:

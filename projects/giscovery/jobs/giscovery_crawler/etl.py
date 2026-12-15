@@ -1,6 +1,6 @@
 """ETL 階段：依 etl_config 對爬蟲下載的檔案做欄位轉換，輸出到 etldestined Volume。
 
-移植自 app-aws-crawler 的 Glue job（script/glue/glue_etl_job/glue_etl_job.py），轉換步驟與順序相同：
+移植自原本 AWS 版的 Glue ETL job，轉換步驟與順序相同：
     0. 讀檔：multiLine=True、header=True，再套用 etl_config 的 load_file（例如 delimiter）
     1. rename_columns：只改存在的欄位
     2. drop_columns：只刪存在的欄位

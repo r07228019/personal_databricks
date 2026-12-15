@@ -9,7 +9,7 @@ include:
   - projects/*/resources/*/*.yml
 
 # workspace host 不寫在這裡：本機用 `--profile personal`、GitHub Actions 用 DATABRICKS_HOST / DATABRICKS_TOKEN 環境變數。
-# 這取代了 reference pipeline 裡 sed 置換 <CDL_WORKSPACE_HOST> 的步驟，repo 內不留任何環境相關的值。
+# 這取代了原本 release pipeline 裡用 sed 置換 workspace host 佔位符的步驟，repo 內不留任何環境相關的值。
 # 跨專案共用的 variables；專案專用的放在 projects/<專案>/project.yml
 variables:
   catalog:
