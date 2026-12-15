@@ -20,6 +20,11 @@
       <button id="panel-toggle" class="icon-button" type="button" aria-expanded="true" aria-controls="panel-body" title="收合圖層面板">⟨</button>
     </header>
     <div id="panel-body" class="panel-body">
+      <form id="search" class="search" role="search">
+        <input id="search-input" type="search" placeholder="搜尋地點或地址（按 Enter）" aria-label="搜尋地點或地址" maxlength="200" autocomplete="off">
+        <button id="search-button" class="icon-button" type="submit" title="搜尋" aria-label="搜尋">⌕</button>
+      </form>
+      <div id="search-results" class="search-results" aria-live="polite" hidden></div>
       <label class="basemap">
         <span>底圖</span>
         <select id="basemap"></select>

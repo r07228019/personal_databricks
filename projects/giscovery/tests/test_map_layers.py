@@ -230,6 +230,7 @@ def client(tmp_path, monkeypatch):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     with testclient.TestClient(module.app) as c:
+        c.app_module = module
         yield c
 
 
@@ -259,3 +260,27 @@ def test_frontend_is_served_and_revalidated(client):
     # every icon linked from index.html is served
     for icon in ("favicon.svg", "favicon-32.png", "apple-touch-icon.png"):
         assert f'href="{icon}"' in res.text and client.get(f"/{icon}").status_code == 200
+
+
+def test_api_search(client, monkeypatch):
+    from geosearch import SearchError
+
+    calls = []
+
+    def fake_search(q):
+        calls.append(q)
+        if q == "down":
+            raise SearchError("Nominatim HTTP 503")
+        if q.strip() == "":
+            raise ValueError("query must be 1-200 characters")
+        return [{"name": "Taipei 101", "lon": 121.56, "lat": 25.03, "bbox": [121.5, 25.0, 121.6, 25.1], "kind": "attraction"}]
+
+    app_module = client.app_module
+    monkeypatch.setattr(app_module.place_search, "search", fake_search)
+    body = client.get("/api/search", params={"q": "Taipei 101"}).json()
+    assert body["results"][0]["name"] == "Taipei 101"
+    assert client.get("/api/search", params={"q": "down"}).status_code == 502
+    assert client.get("/api/search", params={"q": "  "}).status_code == 400
+    assert client.get("/api/search").status_code == 422
+    assert client.get("/api/search", params={"q": "x" * 201}).status_code == 422
+    assert calls == ["Taipei 101", "down", "  "]

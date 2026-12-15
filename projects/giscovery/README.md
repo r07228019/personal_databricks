@@ -32,6 +32,7 @@ projects/giscovery/
 ├── apps/giscovery_map/          # 地圖 App（見「地圖 App」）
 │   ├── app.py                   # FastAPI：圖層 API 與前端
 │   ├── map_layers.py            # 圖層設定、GeoParquet → GeoJSON、快取
+│   ├── geosearch.py             # 地點 / 地址搜尋（代查 OSM Nominatim）
 │   ├── layers.json              # 類別與圖層設定
 │   ├── app.yaml / requirements.txt
 │   └── static/                  # 前端（index.html、app.js、app.css、favicon）
@@ -195,11 +196,14 @@ Databricks App `giscovery-map`（bundle resource `giscoveryMap`）：把 georead
 - **功能**：
   - 底圖可縮放、平移，可切換 OpenStreetMap 標準圖（預設）、OpenFreeMap（向量）、魯地圖（登山地形圖）、臺灣通用電子地圖、正射影像（國土測繪中心）；選過的底圖會記在瀏覽器，下次開啟沿用。
     - 魯地圖用官方線上圖磚 `tiles.rudymap.tw`（[使用規則](https://rudymap.tw/developers)），圖磚只有縮放層級 7–18：地圖縮小到 6 以下改顯示 OpenStreetMap，放大超過圖磚最大層級則沿用 18 層的圖放大。圖面風格授權為 CC BY-NC-SA 3.0，不可商用；服務沒有 SLA。
+  - 地點 / 地址搜尋（圖層面板最上方）：輸入地名或地址按 Enter，後端代查 OSM [Nominatim](https://nominatim.org/)，不限國家、結果用當地語言的名稱；地圖移到第一筆結果並放紅色標記，清單可點選其他結果，清空搜尋框會移除標記。
+    - 依 [Nominatim 使用政策](https://operations.osmfoundation.org/policies/nominatim/)：只在按 Enter 時查（政策禁止邊打邊提示）、所有使用者合計每秒最多 1 次、帶可辨識 app 的 User-Agent、結果在記憶體快取 24 小時（最多 500 筆，含查無結果），並標示 OSM 出處。
+    - 台灣門牌地址連寫（例如「臺北市信義區市府路1號」）Nominatim 查不到，後端會先改寫成「臺北市, 信義區, 市府路 1 號」再查；郵遞區號、村里鄰、「號之 N」與樓層會略過。門牌查不查得到取決於 OSM 有沒有這筆門牌資料。
   - 指北針（右上，點擊回正北）、比例尺與游標所在位置的 WGS84 經緯度（左下）、全螢幕、定位到我的位置。
   - 圖層面板依類別（金融、災害、醫療、能源）分組，類別與圖層各有顯示開關（類別關閉時整組隱藏，圖層各自的勾選會保留）；每個圖層顯示圖徵數、geoready 檔案更新時間，並可一鍵縮放到圖層範圍。
   - 點選圖徵跳出屬性 pop-up（顯示所有非空欄位，同一處重疊時最多列 5 筆）並高亮；ATM、醫事機構這類大量點位會叢集，點叢集放大。
   - 圖例只列目前顯示的圖層；地圖位置記在網址 hash（可分享），底圖與圖層開關記在瀏覽器（重新整理後保留）。
-- **架構**：FastAPI（`app.py`）讀 geoready 的 GeoParquet，轉成 GeoJSON（座標取到小數 6 位、約 0.1 m）並 gzip 後快取在記憶體；每 5 分鐘（`LAYER_RECHECK_SECONDS`）才檢查一次檔案的 last_modified，有變才重讀，所以每天爬蟲更新後最晚 5 分鐘就會看到新資料。前端是 `static/` 的 MapLibre GL JS 6（從 unpkg 載入，版本固定），不需要建置。
+- **架構**：FastAPI（`app.py`）提供圖層與搜尋 API（`/api/catalog`、`/api/layers/{id}`、`/api/search`）；讀 geoready 的 GeoParquet，轉成 GeoJSON（座標取到小數 6 位、約 0.1 m）並 gzip 後快取在記憶體；每 5 分鐘（`LAYER_RECHECK_SECONDS`）才檢查一次檔案的 last_modified，有變才重讀，所以每天爬蟲更新後最晚 5 分鐘就會看到新資料。前端是 `static/` 的 MapLibre GL JS 6（從 unpkg 載入，版本固定），不需要建置。
 - **圖層設定**：`apps/giscovery_map/layers.json` 定義類別與圖層（標題、geoready 內的檔案、顏色、是否叢集、預設是否顯示、要隱藏的欄位、備註）。geoNormalize 新增圖層時要在這裡加一筆；測試會檢查 `cfh-gis20-geo-config.jsonl` 的每個 task 都有對應的圖層。
 - **權限**：app 以自己的 service principal 執行，bundle 宣告了 `gis.giscovery.geoready` 的 `READ_VOLUME`（部署時自動授權），`app.yaml` 把 Volume 名稱注入環境變數 `GEOREADY_VOLUME`。
 - **部署**：`bundle deploy` 只會把程式上傳到 workspace，執行中的 app 仍跑舊版；GitHub Actions 在部署最後執行 `databricks bundle run giscoveryMap`，用新程式建立新的 app deployment。`lifecycle.started: true` 只保證 app 是啟動狀態（第一次建立時不會停著）。本機部署時同樣要在 `bundle deploy` 後執行 `bundle run giscoveryMap`。

@@ -59,6 +59,28 @@ h1, h2 { margin: 0; font-size: 15px; font-weight: 600; }
 .panel.collapsed { width: auto; }
 .panel.collapsed .panel-body { display: none; }
 
+/* Place search */
+.search { display: flex; gap: 6px; margin: 10px 0 0; }
+.search input { flex: 1; min-width: 0; padding: 4px 6px; font: inherit; }
+.search .icon-button { width: 30px; height: auto; font-size: 16px; }
+.search-results { margin: 6px 0 0; border: 1px solid var(--border); border-radius: 4px; max-height: 240px; overflow-y: auto; }
+.search-results .hint { margin: 6px 8px; }
+.search-result {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-top: 1px solid var(--border);
+  background: none;
+  text-align: left;
+  color: var(--text);
+  cursor: pointer;
+}
+.search-result:first-child { border-top: none; }
+.search-result:hover, .search-result:focus-visible { background: #f1f4f7; }
+.search-result .layer-meta { margin-top: 0; }
+.search-attribution { color: var(--muted); font-size: 11px; padding: 4px 8px; border-top: 1px solid var(--border); }
+
 .basemap { display: flex; align-items: center; gap: 8px; margin: 10px 0; }
 .basemap select { flex: 1; padding: 4px; }
 
