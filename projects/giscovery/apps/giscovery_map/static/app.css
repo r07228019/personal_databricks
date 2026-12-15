@@ -1,5 +1,7 @@
-/* Theme "Civic" (design proposal B): white surfaces, ink text, deep teal accent for switches and selection */
+/* Theme "Civic" (design proposal B): white surfaces, ink text, deep teal accent for switches and selection.
+   The dark variant below is chosen with data-theme on <html> (set by index.html and app.js); basemaps stay as they are */
 :root {
+  color-scheme: light;
   --surface: #ffffff;
   --canvas: #f4f6f8;
   --text: #0f1b2a;
@@ -11,6 +13,7 @@
   --error: #b42318;
   --radius: 12px;
   --shadow: 0 6px 20px rgba(15, 23, 42, 0.1);
+  --overlay: rgba(255, 255, 255, 0.92); /* scale bar, cursor coordinates and attribution over the map */
   --topbar-height: 60px;
   --panel-width: 360px;
   --font-sans: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
@@ -20,6 +23,20 @@
   font-size: 14px;
   color: var(--text);
   accent-color: var(--accent);
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --surface: #151d27;
+  --canvas: #0d141c;
+  --text: #e6edf3;
+  --muted: #93a1b0;
+  --border: #2a3644;
+  --hover: #1f2a37;
+  --accent: #2dd4bf;
+  --accent-soft: rgba(45, 212, 191, 0.14);
+  --error: #f97066;
+  --shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  --overlay: rgba(21, 29, 39, 0.9);
 }
 
 /* MapLibre sets its own font on the map (controls, popups, attribution); form controls do not inherit by default */
@@ -143,6 +160,8 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .search-attribution { margin-top: 4px; padding: 6px 10px 2px; border-top: 1px solid var(--border); color: var(--muted); font-size: 11px; }
 
 .basemap { flex: none; position: relative; display: flex; align-items: center; margin-left: auto; }
+.theme-button { width: 36px; height: 36px; margin-left: -14px; background: var(--canvas); } /* 10px from the basemap select */
+.theme-button svg { width: 18px; height: 18px; }
 .basemap-icon { position: absolute; left: 10px; width: 16px; height: 16px; color: var(--muted); pointer-events: none; }
 .basemap select {
   width: 250px;
@@ -284,9 +303,10 @@ body.sorting, body.sorting * { cursor: grabbing !important; }
 .maplibregl-ctrl-group:not(:empty) { border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow); overflow: hidden; }
 .maplibregl-ctrl-group button { width: 34px; height: 34px; }
 .maplibregl-ctrl-group button + button { border-top-color: var(--border); }
-.maplibregl-ctrl-scale { border-color: var(--text); background: rgba(255, 255, 255, 0.9); font-family: var(--font-mono); font-size: 11px; }
+.maplibregl-ctrl-scale { border-color: var(--text); background: var(--overlay); color: var(--text); font-family: var(--font-mono); font-size: 11px; }
 .coords {
-  background: rgba(255, 255, 255, 0.92);
+  background: var(--overlay);
+  color: var(--text);
   padding: 3px 10px;
   border-radius: 999px;
   font-family: var(--font-mono);
@@ -297,6 +317,8 @@ body.sorting, body.sorting * { cursor: grabbing !important; }
 
 .maplibregl-popup-content {
   padding: 12px 14px;
+  background: var(--surface);
+  color: var(--text);
   max-height: 340px;
   overflow-y: auto;
   border: 1px solid var(--border);
@@ -304,6 +326,26 @@ body.sorting, body.sorting * { cursor: grabbing !important; }
   box-shadow: var(--shadow);
 }
 .maplibregl-popup-close-button { top: 6px; right: 6px; width: 24px; height: 24px; border-radius: 6px; color: var(--muted); font-size: 18px; }
+/* The tip is a CSS triangle drawn with the border on the anchor side */
+.maplibregl-popup-anchor-top .maplibregl-popup-tip,
+.maplibregl-popup-anchor-top-left .maplibregl-popup-tip,
+.maplibregl-popup-anchor-top-right .maplibregl-popup-tip { border-bottom-color: var(--surface); }
+.maplibregl-popup-anchor-bottom .maplibregl-popup-tip,
+.maplibregl-popup-anchor-bottom-left .maplibregl-popup-tip,
+.maplibregl-popup-anchor-bottom-right .maplibregl-popup-tip { border-top-color: var(--surface); }
+.maplibregl-popup-anchor-left .maplibregl-popup-tip { border-right-color: var(--surface); }
+.maplibregl-popup-anchor-right .maplibregl-popup-tip { border-left-color: var(--surface); }
+
+/* Dark theme: MapLibre's controls are white with dark icons drawn as background images, so recolour the
+   surfaces and invert the icons (hue-rotate keeps the compass needle red) */
+:root[data-theme="dark"] .maplibregl-ctrl-group { background: var(--surface); }
+:root[data-theme="dark"] .maplibregl-ctrl button:not(:disabled):hover { background-color: var(--hover); }
+:root[data-theme="dark"] .maplibregl-ctrl-icon,
+:root[data-theme="dark"] .maplibregl-ctrl-attrib-button { filter: invert(1) hue-rotate(180deg); }
+:root[data-theme="dark"] .maplibregl-ctrl.maplibregl-ctrl-attrib { background-color: var(--overlay); color: var(--text); }
+:root[data-theme="dark"] .maplibregl-ctrl-attrib a { color: var(--muted); }
+:root[data-theme="dark"] .maplibregl-popup-close-button:hover { background-color: var(--hover); }
+
 .popup-feature + .popup-feature { border-top: 1px solid var(--border); margin-top: 8px; padding-top: 8px; }
 .popup-title { display: flex; align-items: center; gap: 8px; padding-right: 20px; font-size: 14px; font-weight: 700; margin-bottom: 6px; }
 .popup-title .swatch { margin-top: 0; }
@@ -342,6 +384,8 @@ body.sorting, body.sorting * { cursor: grabbing !important; }
 .context-menu button:hover:not(:disabled), .context-menu button:focus-visible { background: var(--accent-soft); outline: none; }
 .context-menu button:hover:not(:disabled) svg, .context-menu button:focus-visible svg { color: var(--accent); }
 .context-menu button:disabled { cursor: default; opacity: 0.4; }
+.context-menu button[aria-checked="true"] { color: var(--accent); font-weight: 700; }
+.context-menu button[aria-checked="true"] svg { color: var(--accent); }
 .context-menu-separator { height: 1px; margin: 5px 4px; background: var(--border); }
 
 /* ---------- attribute table (docked under the map, full map width, height set by the drag bar) ---------- */

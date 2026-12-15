@@ -31,6 +31,9 @@ const ICON_EXTENT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h
 const ICON_PAN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 9-3 3 3 3"/><path d="m9 5 3-3 3 3"/><path d="m15 19-3 3-3-3"/><path d="m19 9 3 3-3 3"/><path d="M2 12h20"/><path d="M12 2v20"/></svg>';
 const ICON_TABLE = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/><path d="M9 3v18"/></svg>';
 const ICON_RESET = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>';
+const ICON_SUN = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>';
+const ICON_MOON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>';
+const ICON_MONITOR = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg>';
 const ICON_GRIP = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/></svg>';
 
 function rasterStyle(tiles, attribution, maxzoom) {
@@ -113,8 +116,11 @@ function loadPrefs() {
 }
 
 function savePrefs() {
-  prefs.categories = Object.fromEntries(state.categoryOn);
-  prefs.layers = Object.fromEntries(state.layerOn);
+  // Before the catalog has loaded the toggles are still empty; keep the saved ones (e.g. a theme change that early)
+  if (state.layers.length) {
+    prefs.categories = Object.fromEntries(state.categoryOn);
+    prefs.layers = Object.fromEntries(state.layerOn);
+  }
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
   } catch {
@@ -581,9 +587,17 @@ function dragHandle(title, key) {
   return handle;
 }
 
+let treeStale = false; // a rebuild was skipped mid-drag; redone on sortend unless the drop already rebuilt
+document.addEventListener('sortend', () => treeStale && renderTree());
+
 function renderTree() {
-  // A rebuild mid-drag would drop the row being dragged; the drop renders the tree anyway
-  if (!state.layers.length || isSorting()) return;
+  // A rebuild mid-drag would drop the row being dragged
+  if (isSorting()) {
+    treeStale = true;
+    return;
+  }
+  if (!state.layers.length) return;
+  treeStale = false;
   layerCount.textContent = `${state.layers.filter(effectiveOn).length}/${state.layers.length} 開啟`;
   layerCount.hidden = false;
   const focusedKey = document.activeElement?.dataset?.key;
@@ -799,7 +813,7 @@ searchInput.addEventListener('focus', () => {
   if (searchResults.childElementCount) searchResults.hidden = false;
 });
 
-// ---------- panel / legend collapse, basemap switcher ----------
+// ---------- panel / legend collapse, basemap switcher, theme ----------
 
 function bindCollapse(buttonId, containerId, onToggle) {
   const button = document.getElementById(buttonId);
@@ -830,6 +844,42 @@ basemapSelect.addEventListener('change', () => {
   styleReady = false;
   map.setStyle(basemap.style, { diff: false });
 });
+
+// Light (default), dark, or follow the OS setting. index.html applies the saved choice before the first paint;
+// this keeps it in sync afterwards. Basemaps are not changed with the theme.
+const THEMES = [
+  { id: 'light', label: '淺色', icon: ICON_SUN },
+  { id: 'dark', label: '深色', icon: ICON_MOON },
+  { id: 'system', label: '跟隨系統', icon: ICON_MONITOR },
+];
+const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
+const themeButton = document.getElementById('theme-button');
+const themeChoice = () => THEMES.find((t) => t.id === prefs.theme) || THEMES[0];
+
+function applyTheme() {
+  const choice = themeChoice();
+  const dark = choice.id === 'dark' || (choice.id === 'system' && systemDark.matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  themeButton.innerHTML = choice.icon;
+  themeButton.title = `主題：${choice.label}`;
+  themeButton.setAttribute('aria-label', `主題：${choice.label}`);
+}
+systemDark.addEventListener('change', applyTheme);
+themeButton.addEventListener('click', () => {
+  const r = themeButton.getBoundingClientRect();
+  const items = THEMES.map((t) => ({
+    label: t.label,
+    icon: t.icon,
+    checked: t.id === themeChoice().id,
+    action: () => {
+      prefs.theme = t.id;
+      savePrefs();
+      applyTheme();
+    },
+  }));
+  contextMenu.open(items, r.right, r.bottom + 6, themeButton); // clamped to the viewport, so it opens leftwards
+});
+applyTheme();
 
 // Overlays are added once both the style and the catalog are ready, whichever comes last, and again after
 // every basemap switch (setStyle drops them). Tracked with our own flag: map.isStyleLoaded() also waits

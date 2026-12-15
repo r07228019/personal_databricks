@@ -14,6 +14,20 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono&family=Noto+Sans+TC:wght@400;500;700&family=Space+Grotesk:wght@700&display=swap">
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@6.22.0/dist/maplibre-gl.css">
   <link rel="stylesheet" href="app.css">
+  <!-- Apply the saved theme before the first paint (no flash of the light theme); app.js handles changes.
+       Keep the storage key and theme ids in sync with PREFS_KEY / THEMES in app.js -->
+  <script>
+    (() => {
+      let theme = 'light';
+      try {
+        theme = JSON.parse(localStorage.getItem('giscovery-map-prefs') || '{}').theme || 'light';
+      } catch {
+        // unreadable storage: stay light
+      }
+      const dark = theme === 'dark' || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    })();
+  </script>
 </head>
 <body>
   <header class="topbar">
@@ -39,6 +53,7 @@
       <span class="visually-hidden">底圖</span>
       <select id="basemap"></select>
     </label>
+    <button id="theme-button" class="icon-button theme-button" type="button" aria-haspopup="menu"></button>
   </header>
 
   <main class="workspace">
