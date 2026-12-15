@@ -1,4 +1,4 @@
-// giscovery map frontend: MapLibre GL JS (ESM build, pinned) with a layer panel, legend and feature popups.
+// giscovery map frontend: MapLibre GL JS (ESM build, pinned) with a top bar (place search, basemap), a layer sidebar, legend and feature popups.
 // Layer definitions come from /api/catalog (layers.json on the server); layer data from /api/layers/<id>.
 import * as maplibregl from 'https://unpkg.com/maplibre-gl@6.22.0/dist/maplibre-gl.mjs';
 
@@ -21,6 +21,9 @@ const MAX_POPUP_FEATURES = 5;
 const PREFS_KEY = 'giscovery-map-prefs';
 // Draw polygons below lines below points
 const DRAW_ORDER = { polygon: 0, line: 1, point: 2 };
+// Inline icons (stroke = currentColor, sized by CSS)
+const ICON_CHEVRON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+const ICON_EXTENT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg>';
 
 function rasterStyle(tiles, attribution, maxzoom) {
   // Raster basemaps still need glyphs for the cluster count labels
@@ -411,6 +414,7 @@ map.on('mousemove', (e) => {
 // ---------- layer panel ----------
 
 const tree = document.getElementById('layer-tree');
+const layerCount = document.getElementById('layer-count');
 
 function formatTime(value) {
   const date = new Date(value);
@@ -431,6 +435,8 @@ function layerMeta(layer) {
 
 function renderTree() {
   if (!state.layers.length) return;
+  layerCount.textContent = `${state.layers.filter(effectiveOn).length}/${state.layers.length} 開啟`;
+  layerCount.hidden = false;
   const focusedKey = document.activeElement?.dataset?.key;
   tree.replaceChildren();
   for (const category of state.categories) {
@@ -443,7 +449,7 @@ function renderTree() {
     const toggle = document.createElement('button');
     toggle.type = 'button';
     toggle.className = 'category-toggle';
-    toggle.textContent = collapsed ? '▸' : '▾';
+    toggle.innerHTML = ICON_CHEVRON; // rotated by CSS when collapsed
     toggle.title = collapsed ? '展開類別' : '收合類別';
     toggle.setAttribute('aria-expanded', String(!collapsed));
     toggle.setAttribute('aria-label', `${collapsed ? '展開' : '收合'}「${category.title}」`);
@@ -465,8 +471,9 @@ function renderTree() {
       applyVisibility();
     });
     const count = document.createElement('span');
-    count.className = 'count';
-    count.textContent = `（${layers.length}）`;
+    count.className = 'chip';
+    count.title = '已勾選／圖層數';
+    count.textContent = `${layers.filter((l) => state.layerOn.get(l.id)).length}/${layers.length}`;
     head.append(box, document.createTextNode(category.title), count);
     const headRow = document.createElement('div');
     headRow.className = 'category-head';
@@ -505,7 +512,7 @@ function renderTree() {
       const zoom = document.createElement('button');
       zoom.type = 'button';
       zoom.className = 'icon-button';
-      zoom.textContent = '⤢';
+      zoom.innerHTML = ICON_EXTENT;
       zoom.title = '縮放至圖層範圍';
       zoom.setAttribute('aria-label', `縮放至「${layer.title}」範圍`);
       zoom.disabled = !layer.status?.bbox;
@@ -590,9 +597,13 @@ function renderSearchResults(results) {
     kind.className = 'layer-meta';
     kind.textContent = place.kind;
     item.append(document.createTextNode(place.name), kind);
-    item.addEventListener('click', () => goToPlace(place));
+    item.addEventListener('click', () => {
+      for (const el of searchResults.querySelectorAll('.search-result')) el.classList.toggle('active', el === item);
+      goToPlace(place);
+    });
     searchResults.append(item);
   }
+  searchResults.querySelector('.search-result').classList.add('active');
   const credit = document.createElement('div');
   credit.className = 'search-attribution';
   credit.innerHTML = `搜尋：Nominatim ${OSM_ATTRIBUTION}`;
@@ -630,19 +641,34 @@ searchInput.addEventListener('input', () => {
   searchMarker = null;
 });
 
+// The result list drops down over the map: clicking the map tucks it away, focusing the box brings it back
+map.on('mousedown', () => {
+  searchResults.hidden = true;
+});
+searchInput.addEventListener('focus', () => {
+  if (searchResults.childElementCount) searchResults.hidden = false;
+});
+
 // ---------- panel / legend collapse, basemap switcher ----------
 
-function bindCollapse(buttonId, containerId, expandedLabel, collapsedLabel) {
+function bindCollapse(buttonId, containerId, onToggle) {
   const button = document.getElementById(buttonId);
   const container = document.getElementById(containerId);
   button.addEventListener('click', () => {
     const collapsed = container.classList.toggle('collapsed');
     button.setAttribute('aria-expanded', String(!collapsed));
-    button.textContent = collapsed ? collapsedLabel : expandedLabel;
+    onToggle(button, collapsed);
   });
 }
-bindCollapse('panel-toggle', 'panel', '⟨', '⟩');
-bindCollapse('legend-toggle', 'legend', '−', '+');
+// The sidebar icon is flipped by CSS; the map is resized because the sidebar shares the row with it
+bindCollapse('panel-toggle', 'panel', (button, collapsed) => {
+  button.title = collapsed ? '展開圖層面板' : '收合圖層面板';
+  map.resize();
+});
+bindCollapse('legend-toggle', 'legend', (button, collapsed) => {
+  button.textContent = collapsed ? '+' : '−';
+  button.title = collapsed ? '展開圖例' : '收合圖例';
+});
 
 const basemapSelect = document.getElementById('basemap');
 for (const b of BASEMAPS) basemapSelect.add(new Option(b.title, b.id, false, b.id === initialBasemap.id));
