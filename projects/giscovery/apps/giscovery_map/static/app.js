@@ -1,6 +1,10 @@
-// giscovery map frontend: MapLibre GL JS (ESM build, pinned) with a top bar (place search, basemap), a layer sidebar, legend and feature popups.
+// giscovery map frontend: MapLibre GL JS (ESM build, pinned) with a top bar (place search, basemap), a layer sidebar
+// (drag to reorder, context menu per layer), legend, feature popups and an attribute table docked under the map.
 // Layer definitions come from /api/catalog (layers.json on the server); layer data from /api/layers/<id>.
 import * as maplibregl from 'https://unpkg.com/maplibre-gl@6.22.0/dist/maplibre-gl.mjs';
+import { AttributeTable } from './attribute-table.js';
+import { ContextMenu } from './context-menu.js';
+import { bindSortHandle, isSorting } from './sortable.js';
 
 const GLYPHS = 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf';
 const FONT = ['Noto Sans Regular'];
@@ -19,11 +23,15 @@ const RUDY_ATTRIBUTION =
 const EMPTY = { type: 'FeatureCollection', features: [] };
 const MAX_POPUP_FEATURES = 5;
 const PREFS_KEY = 'giscovery-map-prefs';
-// Draw polygons below lines below points
-const DRAW_ORDER = { polygon: 0, line: 1, point: 2 };
+// Default stacking inside a category (until the user drags): points above lines above polygons
+const FAMILY_RANK = { point: 0, line: 1, polygon: 2 };
 // Inline icons (stroke = currentColor, sized by CSS)
 const ICON_CHEVRON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
 const ICON_EXTENT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg>';
+const ICON_PAN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 9-3 3 3 3"/><path d="m9 5 3-3 3 3"/><path d="m15 19-3 3-3-3"/><path d="m19 9 3 3-3 3"/><path d="M2 12h20"/><path d="M12 2v20"/></svg>';
+const ICON_TABLE = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/><path d="M9 3v18"/></svg>';
+const ICON_RESET = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>';
+const ICON_GRIP = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/></svg>';
 
 function rasterStyle(tiles, attribution, maxzoom) {
   // Raster basemaps still need glyphs for the cluster count labels
@@ -88,13 +96,19 @@ const state = {
   selected: [], // [{source, id}] highlighted by the open popup
 };
 
-// ---------- preferences (basemap, toggles and collapsed categories survive a reload) ----------
+// ---------- preferences (basemap, toggles, collapsed categories, layer order and table height survive a reload) ----------
+
+// Layer order: ids top-first; layers keyed by category id (a function declaration, as loadPrefs runs before this line)
+function emptyOrder() {
+  return { categories: [], layers: {} };
+}
 
 function loadPrefs() {
+  const defaults = { categories: {}, layers: {}, collapsed: {}, order: emptyOrder(), tableHeight: null };
   try {
-    return { categories: {}, layers: {}, collapsed: {}, ...JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') };
+    return { ...defaults, ...JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') };
   } catch {
-    return { categories: {}, layers: {}, collapsed: {} };
+    return defaults;
   }
 }
 
@@ -173,6 +187,44 @@ const sourceId = (layer) => `src-${layer.id}`;
 const family = (layer) => layer.status?.geometry_type || null;
 const layerById = (id) => state.layers.find((l) => l.id === id);
 const layerBySource = (src) => state.layers.find((l) => sourceId(l) === src);
+
+// ---------- layer order (sidebar order = drawing order: the top of the list is drawn on top) ----------
+
+// Saved ids first in their saved order, then anything new in its default position
+function bySaved(items, saved) {
+  const rank = new Map((saved || []).map((id, i) => [id, i]));
+  return [...items].sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity));
+}
+
+const orderedCategories = () => bySaved(state.categories, prefs.order.categories);
+
+function orderedLayers(categoryId) {
+  const rank = (l) => FAMILY_RANK[family(l)] ?? Object.keys(FAMILY_RANK).length;
+  const defaults = state.layers.filter((l) => l.category === categoryId).sort((a, b) => rank(a) - rank(b));
+  return bySaved(defaults, prefs.order.layers[categoryId]);
+}
+
+// Every layer, top of the stack first
+const stackOrder = () => orderedCategories().flatMap((c) => orderedLayers(c.id));
+
+const hasCustomOrder = () => prefs.order.categories.length > 0 || Object.keys(prefs.order.layers).length > 0;
+
+// Move each layer's map layers to the top, bottom of the stack first, so the result follows stackOrder()
+function applyStacking() {
+  for (const layer of stackOrder().reverse()) {
+    for (const def of mapLayerDefs(layer)) if (map.getLayer(def.id)) map.moveLayer(def.id);
+  }
+}
+
+function setOrder(update) {
+  update(prefs.order);
+  applyStacking();
+  renderTree();
+  renderLegend();
+  savePrefs();
+}
+
+const resetOrder = () => setOrder((order) => Object.assign(order, emptyOrder()));
 const effectiveOn = (layer) => Boolean(state.categoryOn.get(layer.category) && state.layerOn.get(layer.id));
 const isClustered = (layer) => layer.cluster && family(layer) === 'point';
 
@@ -253,8 +305,8 @@ function interactiveLayerIds() {
 
 // (Re)create the overlay sources and layers; needed again after every basemap switch (setStyle drops them)
 function addOverlays() {
-  const ordered = state.layers.filter(family).sort((a, b) => DRAW_ORDER[family(a)] - DRAW_ORDER[family(b)]);
-  for (const layer of ordered) {
+  // Added bottom of the stack first, so each new layer lands above the previous ones
+  for (const layer of stackOrder().reverse().filter(family)) {
     if (map.getSource(sourceId(layer))) continue;
     map.addSource(sourceId(layer), {
       type: 'geojson',
@@ -266,6 +318,7 @@ function addOverlays() {
     for (const def of mapLayerDefs(layer)) map.addLayer(def);
   }
   state.selected = [];
+  attributeTable.refresh();
   applyVisibility();
 }
 
@@ -298,17 +351,97 @@ async function ensureData(layer) {
   } finally {
     state.loading.delete(layer.id);
     renderTree();
+    attributeTable.setData(layer.id, state.data.get(layer.id), state.errors.get(layer.id));
   }
+}
+
+// ---------- layer context menu actions ----------
+
+// Zooming or panning to a layer also turns it (and its category) on; opening its table does not
+function showLayer(layer) {
+  state.categoryOn.set(layer.category, true);
+  state.layerOn.set(layer.id, true);
+  applyVisibility();
 }
 
 function zoomToLayer(layer) {
   const bbox = layer.status?.bbox;
   if (!bbox) return;
-  state.categoryOn.set(layer.category, true);
-  state.layerOn.set(layer.id, true);
-  applyVisibility();
+  showLayer(layer);
   map.fitBounds([[bbox[0], bbox[1]], [bbox[2], bbox[3]]], { padding: 60, maxZoom: 15 });
 }
+
+// Centre on the layer extent and keep the current zoom
+function panToLayer(layer) {
+  const bbox = layer.status?.bbox;
+  if (!bbox) return;
+  showLayer(layer);
+  map.easeTo({ center: [(bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2] });
+}
+
+// Only downloads the data (ensureData also retries a failed load); the layer's visibility is left as it is
+function openTable(layer) {
+  ensureData(layer);
+  attributeTable.open(layer, state.data.get(layer.id), state.errors.get(layer.id) || layer.status?.error);
+}
+
+const layerMenuItems = (layer) => [
+  { label: '縮放至此圖層', icon: ICON_EXTENT, disabled: !layer.status?.bbox, action: () => zoomToLayer(layer) },
+  { label: '平移至此圖層', icon: ICON_PAN, disabled: !layer.status?.bbox, action: () => panToLayer(layer) },
+  { label: '顯示屬性表格', icon: ICON_TABLE, disabled: !family(layer), action: () => openTable(layer) },
+  'separator',
+  { label: '重設圖層順序', icon: ICON_RESET, disabled: !hasCustomOrder(), action: resetOrder },
+];
+
+const contextMenu = new ContextMenu();
+
+// ---------- attribute table ----------
+
+// [west, south, east, north] of any GeoJSON geometry
+function geometryBounds(geometry) {
+  const b = [Infinity, Infinity, -Infinity, -Infinity];
+  const visit = (c) => {
+    if (typeof c[0] === 'number') {
+      b[0] = Math.min(b[0], c[0]);
+      b[1] = Math.min(b[1], c[1]);
+      b[2] = Math.max(b[2], c[0]);
+      b[3] = Math.max(b[3], c[1]);
+    } else c.forEach(visit);
+  };
+  if (geometry.type === 'GeometryCollection') geometry.geometries.forEach((g) => visit(g.coordinates));
+  else visit(geometry.coordinates);
+  return b;
+}
+
+// Points zoom in past the cluster zoom so the highlighted point is drawn on its own
+const FEATURE_POINT_ZOOM = 15;
+
+function flyToFeature(feature) {
+  if (!feature.geometry) return;
+  const [west, south, east, north] = geometryBounds(feature.geometry);
+  if (west === east && south === north) {
+    map.easeTo({ center: [west, south], zoom: Math.max(map.getZoom(), FEATURE_POINT_ZOOM) });
+  } else {
+    map.fitBounds([[west, south], [east, north]], { padding: 60, maxZoom: 16, maxDuration: 2000 });
+  }
+}
+
+const attributeTable = new AttributeTable({
+  root: document.getElementById('attribute-table'),
+  height: prefs.tableHeight,
+  swatch: (layer) => swatch(layer),
+  isSelected: (layer, id) => state.selected.some((s) => s.source === sourceId(layer) && s.id === id),
+  onRowSelect: (layer, feature) => {
+    popup?.remove(); // its close handler clears the old selection
+    setSelection([{ source: sourceId(layer), id: feature.id }]);
+    flyToFeature(feature);
+  },
+  onHeightChange: (height) => {
+    prefs.tableHeight = height;
+    savePrefs();
+  },
+  onLayout: () => map.resize(),
+});
 
 // ---------- popups and selection ----------
 
@@ -320,6 +453,7 @@ function setSelection(features) {
   }
   state.selected = features.map((f) => ({ source: f.source, id: f.id }));
   for (const f of state.selected) map.setFeatureState(f, { selected: true });
+  attributeTable.refresh();
 }
 
 function swatch(layer, kind = family(layer)) {
@@ -398,6 +532,9 @@ map.on('click', async (e) => {
   setSelection(shown);
   popup =new maplibregl.Popup({ maxWidth: '380px' }).setLngLat(e.lngLat).setDOMContent(popupContent(shown, unique.length)).addTo(map);
   popup.on('close', () => setSelection([]));
+  // Bring the clicked feature's row into view when its layer's table is open
+  const inTable = attributeTable.layer && shown.find((f) => f.source === sourceId(attributeTable.layer));
+  if (inTable) attributeTable.reveal(inTable.id);
 });
 
 let hoverFrame = 0;
@@ -433,17 +570,31 @@ function layerMeta(layer) {
   return parts.join('・');
 }
 
+function dragHandle(title, key) {
+  const handle = document.createElement('button');
+  handle.type = 'button';
+  handle.className = 'drag-handle';
+  handle.innerHTML = ICON_GRIP;
+  handle.title = '拖曳以調整順序（或按上下鍵）';
+  handle.setAttribute('aria-label', `調整「${title}」的順序`);
+  handle.dataset.key = key;
+  return handle;
+}
+
 function renderTree() {
-  if (!state.layers.length) return;
+  // A rebuild mid-drag would drop the row being dragged; the drop renders the tree anyway
+  if (!state.layers.length || isSorting()) return;
   layerCount.textContent = `${state.layers.filter(effectiveOn).length}/${state.layers.length} 開啟`;
   layerCount.hidden = false;
   const focusedKey = document.activeElement?.dataset?.key;
   tree.replaceChildren();
-  for (const category of state.categories) {
-    const layers = state.layers.filter((l) => l.category === category.id);
+  for (const category of orderedCategories()) {
+    const layers = orderedLayers(category.id);
     const collapsed = Boolean(prefs.collapsed[category.id]);
     const section = document.createElement('section');
     section.className = `category${state.categoryOn.get(category.id) ? '' : ' off'}${collapsed ? ' collapsed' : ''}`;
+    section.dataset.sortGroup = 'category';
+    section.dataset.sortId = category.id;
 
     // The collapse button sits outside the label so clicking it does not toggle the category checkbox
     const toggle = document.createElement('button');
@@ -477,13 +628,17 @@ function renderTree() {
     head.append(box, document.createTextNode(category.title), count);
     const headRow = document.createElement('div');
     headRow.className = 'category-head';
-    headRow.append(toggle, head);
+    const categoryHandle = dragHandle(category.title, `sort:category:${category.id}`);
+    bindSortHandle(categoryHandle, section, (ids) => setOrder((order) => (order.categories = ids)));
+    headRow.append(toggle, head, categoryHandle);
     section.append(headRow);
 
     for (const layer of collapsed ? [] : layers) {
       const error = state.errors.get(layer.id) || layer.status?.error;
       const row = document.createElement('div');
       row.className = `layer${error ? ' error' : ''}`;
+      row.dataset.sortGroup = 'layer';
+      row.dataset.sortId = layer.id;
       const label = document.createElement('label');
       const check = document.createElement('input');
       check.type = 'checkbox';
@@ -508,17 +663,12 @@ function renderTree() {
         text.append(note);
       }
       label.append(check, swatch(layer), text);
+      label.title = '右鍵（觸控：長按）開啟圖層選單';
 
-      const zoom = document.createElement('button');
-      zoom.type = 'button';
-      zoom.className = 'icon-button';
-      zoom.innerHTML = ICON_EXTENT;
-      zoom.title = '縮放至圖層範圍';
-      zoom.setAttribute('aria-label', `縮放至「${layer.title}」範圍`);
-      zoom.disabled = !layer.status?.bbox;
-      zoom.dataset.key = `zoom:${layer.id}`;
-      zoom.addEventListener('click', () => zoomToLayer(layer));
-      row.append(label, zoom);
+      const handle = dragHandle(layer.title, `sort:layer:${layer.id}`);
+      bindSortHandle(handle, row, (ids) => setOrder((order) => (order.layers[category.id] = ids)));
+      row.append(label, handle);
+      contextMenu.bind(row, () => layerMenuItems(layer));
       section.append(row);
     }
     tree.append(section);
@@ -540,8 +690,8 @@ function renderLegend() {
     legendBody.append(hint);
     return;
   }
-  for (const category of state.categories) {
-    const layers = visible.filter((l) => l.category === category.id);
+  for (const category of orderedCategories()) {
+    const layers = orderedLayers(category.id).filter((l) => visible.includes(l));
     if (!layers.length) continue;
     const group = document.createElement('div');
     group.className = 'legend-group';

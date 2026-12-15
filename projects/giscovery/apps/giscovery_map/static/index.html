@@ -50,14 +50,34 @@
           <svg class="chevron-left" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
         </button>
       </header>
-      <div id="panel-body" class="panel-body">
+      <div id="panel-body" class="panel-body" data-sort-scroll>
         <div id="layer-tree" class="layer-tree" aria-live="polite">
           <p class="hint">載入圖層清單…</p>
         </div>
       </div>
     </aside>
 
-    <div id="map"></div>
+    <!-- Map above, attribute table (opened from a layer's context menu) docked below it -->
+    <div class="map-area">
+      <div id="map"></div>
+      <section id="attribute-table" class="table-panel" aria-label="屬性表格" hidden>
+        <div class="table-resizer" role="separator" aria-orientation="horizontal" aria-label="調整屬性表格高度（上下鍵）" tabindex="0"></div>
+        <header class="table-header">
+          <h2 class="table-title"></h2>
+          <span class="table-count chip"></span>
+          <button class="table-close icon-button" type="button" title="關閉屬性表格" aria-label="關閉屬性表格">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+          </button>
+        </header>
+        <div class="table-scroll">
+          <div class="table-grid" role="table" aria-label="屬性表格">
+            <div class="table-head" role="row"></div>
+            <div class="table-body" role="rowgroup"></div>
+          </div>
+          <p class="table-hint hint" hidden></p>
+        </div>
+      </section>
+    </div>
   </main>
 
   <section id="legend" class="legend" aria-label="圖例">

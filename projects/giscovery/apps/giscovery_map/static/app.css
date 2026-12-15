@@ -156,9 +156,10 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
   cursor: pointer;
 }
 
-/* ---------- workspace: layer sidebar + map ---------- */
+/* ---------- workspace: layer sidebar + map area (map above, attribute table below) ---------- */
 .workspace { position: relative; flex: 1; display: flex; min-height: 0; }
-#map { position: relative; flex: 1; min-width: 0; }
+.map-area { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+#map { position: relative; flex: 1; min-width: 0; min-height: 0; }
 
 .panel {
   flex: none;
@@ -190,6 +191,31 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .category-row .chip { margin-left: auto; background: var(--surface); font-weight: 400; }
 .category.off .layer { opacity: 0.45; }
 
+/* Drag handles (reorder layers inside a category, and whole categories); long press opens the layer menu on touch */
+.category-head, .layer { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+.drag-handle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  cursor: grab;
+  touch-action: none;
+  opacity: 0.55;
+}
+.drag-handle svg { width: 16px; height: 16px; }
+.drag-handle:hover, .drag-handle:focus-visible { background: var(--hover); opacity: 1; }
+.drag-handle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.dragging { position: relative; z-index: 1; border-radius: 10px; background: var(--surface); box-shadow: 0 0 0 2px var(--accent), var(--shadow); }
+.category.dragging { background: var(--canvas); }
+body.sorting, body.sorting * { cursor: grabbing !important; }
+
 /* The category checkbox is drawn as a switch; layers keep plain checkboxes */
 .category-row input {
   appearance: none;
@@ -220,6 +246,7 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .category-row input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .layer { display: flex; align-items: flex-start; gap: 8px; padding: 6px 0 6px 20px; }
+.layer.dragging { padding-right: 4px; }
 .layer label { display: flex; align-items: flex-start; gap: 8px; flex: 1; cursor: pointer; }
 .layer input { width: 15px; height: 15px; margin: 2px 0 0; }
 .layer-text { flex: 1; font-weight: 500; line-height: 20px; }
@@ -285,6 +312,106 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .popup-table th { color: var(--muted); font-weight: 400; white-space: nowrap; padding-right: 10px; }
 .popup-more { color: var(--muted); font-size: 12px; margin-top: 6px; }
 
+/* ---------- layer context menu ---------- */
+.context-menu {
+  position: fixed;
+  z-index: 10;
+  min-width: 190px;
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+}
+.context-menu[hidden] { display: none; }
+.context-menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.context-menu button svg { width: 16px; height: 16px; color: var(--muted); }
+.context-menu button:hover:not(:disabled), .context-menu button:focus-visible { background: var(--accent-soft); outline: none; }
+.context-menu button:hover:not(:disabled) svg, .context-menu button:focus-visible svg { color: var(--accent); }
+.context-menu button:disabled { cursor: default; opacity: 0.4; }
+.context-menu-separator { height: 1px; margin: 5px 4px; background: var(--border); }
+
+/* ---------- attribute table (docked under the map, full map width, height set by the drag bar) ---------- */
+.table-panel {
+  position: relative;
+  flex: none;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}
+.table-panel[hidden] { display: none; }
+.table-resizer { position: absolute; top: -5px; left: 0; right: 0; z-index: 2; height: 10px; cursor: ns-resize; touch-action: none; }
+.table-resizer::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 50%;
+  width: 40px;
+  height: 4px;
+  margin-left: -20px;
+  border-radius: 2px;
+  background: var(--border);
+}
+.table-resizer:hover::after, .table-resizer:focus-visible::after, body.resizing-table .table-resizer::after { background: var(--accent); }
+.table-resizer:focus-visible { outline: none; }
+body.resizing-table, body.resizing-table * { cursor: ns-resize !important; user-select: none; }
+.table-header { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 14px 8px; }
+.table-title { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 14px; }
+.table-title .swatch { margin-top: 0; }
+.table-header .icon-button { margin-left: auto; }
+.table-scroll { flex: 1; min-height: 0; overflow: auto; border-top: 1px solid var(--border); }
+.table-scroll .hint { margin: 12px 14px; }
+.table-grid { min-width: 100%; font-size: 12.5px; }
+.table-grid[hidden] { display: none; }
+.table-head, .table-row { display: grid; grid-template-columns: var(--columns); }
+.table-head { position: sticky; top: 0; z-index: 1; background: var(--canvas); border-bottom: 1px solid var(--border); }
+.table-body { position: relative; }
+/* Rows are absolutely positioned by the virtual scroller; the height must match ROW_HEIGHT in attribute-table.js */
+.table-row { position: absolute; left: 0; right: 0; height: 30px; box-sizing: border-box; border-bottom: 1px solid var(--border); cursor: pointer; }
+.table-row:hover { background: var(--hover); }
+.table-row.selected { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.table-cell { overflow: hidden; padding: 0 10px; line-height: 29px; white-space: nowrap; text-overflow: ellipsis; }
+.table-cell.index { color: var(--muted); font-family: var(--font-mono); font-size: 11px; text-align: right; }
+.table-cell.number { font-family: var(--font-mono); font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
+.table-head .table-cell { padding: 0; line-height: 32px; }
+.table-head .table-cell.index { padding: 0 10px; }
+.table-sort {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: none;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.table-sort:hover { color: var(--text); background: var(--hover); }
+.sort-mark { color: var(--accent); font-size: 9px; }
+
 /* ---------- narrower screens ---------- */
 @media (max-width: 900px) {
   .brand { width: auto; }
@@ -305,4 +432,6 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
   .panel .chevron-left { transform: rotate(-90deg); }
   .panel.collapsed .chevron-left { transform: rotate(90deg); }
   .legend, .coords { display: none; }
+  /* The open attribute table takes the drawer's place at the bottom; closing it brings the layer list back */
+  .workspace:has(.table-panel:not([hidden])) .panel { display: none; }
 }
