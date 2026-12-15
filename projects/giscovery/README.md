@@ -193,7 +193,7 @@ jsonl 的 `schedule` 欄位沿用 AWS EventBridge 的 6 欄位 cron（分 時 �
 
 Databricks App `giscovery-map`（bundle resource `giscoveryMap`）：把 geoready 的 GeoParquet 圖層顯示在互動式底圖上。只有有 workspace 權限的人能開啟；網址見 `databricks apps get giscovery-map -p personal` 的 `url`，或 workspace 的 Compute → Apps。
 
-- **介面**：頂部導覽列放品牌、地點搜尋與底圖選單，左側固定圖層側欄（可收合；手機版改為地圖下方的抽屜），其餘是地圖。視覺採 Figma 設計提案 B「城市資料 Civic」：白底、深青綠主色，字型 Noto Sans TC（介面）、Space Grotesk（品牌字）、IBM Plex Mono（數字、座標），由 Google Fonts 載入。
+- **介面**：頂部導覽列放品牌、地點搜尋與底圖選單，左側固定圖層側欄（可收合；手機版改為地圖下方的抽屜），其餘是地圖；開啟屬性表格時固定在地圖下方。視覺採 Figma 設計提案 B「城市資料 Civic」：白底、深青綠主色，字型 Noto Sans TC（介面）、Space Grotesk（品牌字）、IBM Plex Mono（數字、座標），由 Google Fonts 載入。
 - **功能**：
   - 底圖可縮放、平移，可切換 OpenStreetMap 標準圖（預設）、OpenFreeMap（向量）、魯地圖（登山地形圖）、臺灣通用電子地圖、正射影像（國土測繪中心）；選過的底圖會記在瀏覽器，下次開啟沿用。
     - 魯地圖用官方線上圖磚 `tiles.rudymap.tw`（[使用規則](https://rudymap.tw/developers)），圖磚只有縮放層級 7–18：地圖縮小到 6 以下改顯示 OpenStreetMap，放大超過圖磚最大層級則沿用 18 層的圖放大。圖面風格授權為 CC BY-NC-SA 3.0，不可商用；服務沒有 SLA。
@@ -201,10 +201,13 @@ Databricks App `giscovery-map`（bundle resource `giscoveryMap`）：把 georead
     - 依 [Nominatim 使用政策](https://operations.osmfoundation.org/policies/nominatim/)：只在按 Enter 時查（政策禁止邊打邊提示）、所有使用者合計每秒最多 1 次、帶可辨識 app 的 User-Agent、結果在記憶體快取 24 小時（最多 500 筆，含查無結果），並標示 OSM 出處。
     - 台灣門牌地址連寫（例如「臺北市信義區市府路1號」）Nominatim 查不到，後端會先改寫成「臺北市, 信義區, 市府路 1 號」再查；郵遞區號、村里鄰、「號之 N」與樓層會略過。門牌查不查得到取決於 OSM 有沒有這筆門牌資料。
   - 指北針（右上，點擊回正北）、比例尺與游標所在位置的 WGS84 經緯度（左下）、全螢幕、定位到我的位置。
-  - 圖層側欄依類別（金融、災害、醫療、能源）分組，類別用開關、圖層用勾選框控制顯示（類別關閉時整組隱藏，圖層各自的勾選會保留）；側欄標題與各類別標示已開啟／總圖層數；類別可點左側箭頭收合（只收合清單，不影響圖層顯示）；每個圖層顯示圖徵數、geoready 檔案更新時間，並可一鍵縮放到圖層範圍。
+  - 圖層側欄依類別（金融、災害、醫療、能源）分組，類別用開關、圖層用勾選框控制顯示（類別關閉時整組隱藏，圖層各自的勾選會保留）；側欄標題與各類別標示已開啟／總圖層數；類別可點左側箭頭收合（只收合清單，不影響圖層顯示）；每個圖層顯示圖徵數、geoready 檔案更新時間。
+  - 圖層順序：拖曳右側把手調整，類別內的圖層可拖、類別之間可整組拖（鍵盤：把手上按上下鍵）；側欄越上面的圖層畫在越上層，圖例同順序。預設依 `layers.json` 的類別順序，類別內點在線上、線在面上。
+  - 圖層選單：對圖層按右鍵（觸控長按、鍵盤用選單鍵或 Shift+F10）有「縮放至此圖層」、「平移至此圖層」（移到圖層範圍中心、縮放不變）、「顯示屬性表格」、「重設圖層順序」；縮放、平移會順便開啟該圖層，開屬性表格只載入資料、不改圖層開關。
+  - 屬性表格：一次顯示一個圖層，固定在地圖下方、寬度與地圖同寬，拖曳上緣調整高度（鍵盤：上下鍵；地圖至少保留 160 px），比例尺、座標與圖例跟著上移；手機版開啟時取代底部的圖層抽屜，關閉後恢復。只渲染畫面內的列（虛擬捲動），上萬筆的圖層也順；點欄位標題依序遞增、遞減、恢復原順序排序（空值排最後）；點一列會在地圖上高亮並移到該圖徵（圖層關閉時只移動地圖、看不到高亮），在地圖點選圖徵時表格也會捲到並標示對應列。
   - 點選圖徵跳出屬性 pop-up（顯示所有非空欄位，同一處重疊時最多列 5 筆）並高亮；ATM、醫事機構這類大量點位會叢集，點叢集放大。
-  - 圖例只列目前顯示的圖層；地圖位置記在網址 hash（可分享），底圖、圖層開關與類別收合狀態記在瀏覽器（重新整理後保留）。
-- **架構**：FastAPI（`app.py`）提供圖層與搜尋 API（`/api/catalog`、`/api/layers/{id}`、`/api/search`）；讀 geoready 的 GeoParquet，轉成 GeoJSON（座標取到小數 6 位、約 0.1 m）並 gzip 後快取在記憶體；每 5 分鐘（`LAYER_RECHECK_SECONDS`）才檢查一次檔案的 last_modified，有變才重讀，所以每天爬蟲更新後最晚 5 分鐘就會看到新資料。前端是 `static/` 的 MapLibre GL JS 6（從 unpkg 載入，版本固定），不需要建置。
+  - 圖例只列目前顯示的圖層；地圖位置記在網址 hash（可分享），底圖、圖層開關、類別收合狀態、圖層順序與屬性表格高度記在瀏覽器（重新整理後保留）。
+- **架構**：FastAPI（`app.py`）提供圖層與搜尋 API（`/api/catalog`、`/api/layers/{id}`、`/api/search`）；讀 geoready 的 GeoParquet，轉成 GeoJSON（座標取到小數 6 位、約 0.1 m）並 gzip 後快取在記憶體；每 5 分鐘（`LAYER_RECHECK_SECONDS`）才檢查一次檔案的 last_modified，有變才重讀，所以每天爬蟲更新後最晚 5 分鐘就會看到新資料。前端是 `static/` 的 MapLibre GL JS 6（從 unpkg 載入，版本固定），不需要建置；`app.js` 為主程式，拖曳排序（`sortable.js`）、圖層選單（`context-menu.js`）、屬性表格（`attribute-table.js`）各自是 ES module。
 - **圖層設定**：`apps/giscovery_map/layers.json` 定義類別與圖層（標題、geoready 內的檔案、顏色、是否叢集、預設是否顯示、要隱藏的欄位、備註）。geoNormalize 新增圖層時要在這裡加一筆；測試會檢查 `geo-config.jsonl` 的每個 task 都有對應的圖層。
 - **權限**：app 以自己的 service principal 執行，bundle 宣告了 `gis.giscovery.geoready` 的 `READ_VOLUME`（部署時自動授權），`app.yaml` 把 Volume 名稱注入環境變數 `GEOREADY_VOLUME`。
 - **部署**：`bundle deploy` 只會把程式上傳到 workspace，執行中的 app 仍跑舊版；GitHub Actions 在部署最後執行 `databricks bundle run giscoveryMap`，用新程式建立新的 app deployment。`lifecycle.started: true` 只保證 app 是啟動狀態（第一次建立時不會停著）。本機部署時同樣要在 `bundle deploy` 後執行 `bundle run giscoveryMap`。
