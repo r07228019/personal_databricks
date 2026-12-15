@@ -85,13 +85,13 @@ const state = {
   selected: [], // [{source, id}] highlighted by the open popup
 };
 
-// ---------- preferences (basemap and toggles survive a reload) ----------
+// ---------- preferences (basemap, toggles and collapsed categories survive a reload) ----------
 
 function loadPrefs() {
   try {
-    return { categories: {}, layers: {}, ...JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') };
+    return { categories: {}, layers: {}, collapsed: {}, ...JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') };
   } catch {
-    return { categories: {}, layers: {} };
+    return { categories: {}, layers: {}, collapsed: {} };
   }
 }
 
@@ -435,8 +435,24 @@ function renderTree() {
   tree.replaceChildren();
   for (const category of state.categories) {
     const layers = state.layers.filter((l) => l.category === category.id);
+    const collapsed = Boolean(prefs.collapsed[category.id]);
     const section = document.createElement('section');
-    section.className = `category${state.categoryOn.get(category.id) ? '' : ' off'}`;
+    section.className = `category${state.categoryOn.get(category.id) ? '' : ' off'}${collapsed ? ' collapsed' : ''}`;
+
+    // The collapse button sits outside the label so clicking it does not toggle the category checkbox
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'category-toggle';
+    toggle.textContent = collapsed ? '▸' : '▾';
+    toggle.title = collapsed ? '展開類別' : '收合類別';
+    toggle.setAttribute('aria-expanded', String(!collapsed));
+    toggle.setAttribute('aria-label', `${collapsed ? '展開' : '收合'}「${category.title}」`);
+    toggle.dataset.key = `collapse:${category.id}`;
+    toggle.addEventListener('click', () => {
+      prefs.collapsed[category.id] = !collapsed;
+      savePrefs();
+      renderTree();
+    });
 
     const head = document.createElement('label');
     head.className = 'category-row';
@@ -452,9 +468,12 @@ function renderTree() {
     count.className = 'count';
     count.textContent = `（${layers.length}）`;
     head.append(box, document.createTextNode(category.title), count);
-    section.append(head);
+    const headRow = document.createElement('div');
+    headRow.className = 'category-head';
+    headRow.append(toggle, head);
+    section.append(headRow);
 
-    for (const layer of layers) {
+    for (const layer of collapsed ? [] : layers) {
       const error = state.errors.get(layer.id) || layer.status?.error;
       const row = document.createElement('div');
       row.className = `layer${error ? ' error' : ''}`;

@@ -89,11 +89,24 @@ h1, h2 { margin: 0; font-size: 15px; font-weight: 600; }
 
 .category { border-top: 1px solid var(--border); padding: 8px 0 4px; }
 .category:first-child { border-top: none; }
-.category-row { display: flex; align-items: center; gap: 6px; font-weight: 600; }
+.category-head { display: flex; align-items: center; gap: 2px; }
+.category-toggle {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  line-height: 1;
+}
+.category-toggle:hover { color: var(--text); }
+.category-row { display: flex; flex: 1; align-items: center; gap: 6px; font-weight: 600; cursor: pointer; }
 .category-row .count { color: var(--muted); font-weight: 400; }
 .category.off .layer { opacity: 0.45; }
 
-.layer { display: flex; align-items: flex-start; gap: 6px; padding: 5px 0 5px 22px; }
+.layer { display: flex; align-items: flex-start; gap: 6px; padding: 5px 0 5px 44px; }
 .layer label { display: flex; align-items: flex-start; gap: 6px; flex: 1; cursor: pointer; }
 .layer input, .category-row input { margin: 2px 0 0; }
 .layer-text { flex: 1; }
