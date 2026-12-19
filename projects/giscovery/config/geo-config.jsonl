@@ -9,7 +9,3 @@
 {"task_name": "railNetwork", "reader": "vector"}
 {"task_name": "airport", "reader": "vector"}
 {"task_name": "port", "reader": "vector"}
-{"task_name": "bikeNetwork", "reader": "vector"}
-{"task_name": "freewayNetwork", "reader": "vector"}
-{"task_name": "expresswayNetwork", "reader": "vector"}
-{"task_name": "provincialRoadNetwork", "reader": "vector"}

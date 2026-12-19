@@ -6,7 +6,7 @@
 
 | 類別 | Job | 內容 |
 |---|---|---|
-| giscovery | `<task_name>` × 21（如 `cathayATM`、`railStation`） | 21 支爬蟲，各自排程、各自一個 job，下載檔案到 UC Volume：13 支從原本 AWS 版爬蟲專案移植，8 支是 TDX 交通圖資（見「TDX 交通圖資」） |
+| giscovery | `<task_name>` × 17（如 `cathayATM`、`railStation`） | 17 支爬蟲，各自排程、各自一個 job，下載檔案到 UC Volume：13 支從原本 AWS 版爬蟲專案移植，4 支是 TDX 交通圖資（見「TDX 交通圖資」） |
 | giscovery | `crawlerEtl` | 爬蟲的後處理（移植自原本的 glue-trigger Lambda 與 Glue job），每支爬蟲 job 爬完後觸發，可多個 run 並行：`to_etl=true` 做 ETL，其餘原封不動複製到 etldestined |
 | giscovery | `geoNormalize` | 地理標準化層：crawlerEtl 完成後觸發，用 [RustGIS](https://github.com/opengeos/RustGIS) 把 etldestined 的地理資料轉成 EPSG:4326 GeoParquet 到 geoready；只有地址的資料以 Google Geocoding 轉座標 |
 | config | `updateGiscoveryConfig` | 把 jsonl 設定檔同步到 Delta table（取代原本的 DynamoDB），並建立執行紀錄表 `gis.log.giscovery_run_log`；無排程，GitHub Actions 部署完會自動執行，也可手動執行 |
@@ -37,7 +37,7 @@ projects/giscovery/
 │   ├── app.yaml / requirements.txt
 │   └── static/                  # 前端（index.html、app.js、app.css、favicon）
 ├── jobs/                        # job 程式；notebook 所在目錄，Databricks 上會自動加進 sys.path
-│   ├── run_crawler.py           # 21 個爬蟲 job 共用的 notebook 進入點（參數 task_name）
+│   ├── run_crawler.py           # 17 個爬蟲 job 共用的 notebook 進入點（參數 task_name）
 │   ├── run_etl.py               # crawlerEtl job 的 notebook（參數 task_name）
 │   ├── run_geo.py               # geoNormalize job 的 notebook（參數 task_name）
 │   ├── update_giscovery_config.py   # jsonl → Delta 設定表、建立 log 表的 notebook
@@ -49,7 +49,7 @@ projects/giscovery/
 │   ├── geo_normalize.job.yml    # 共用的地理標準化 job（geoNormalize）
 │   ├── update_giscovery_config.job.yml
 │   ├── giscovery_map.app.yml    # 地圖 App
-│   └── crawlers/<task_name>.job.yml   # 21 個爬蟲 job，由 scripts/gen_crawler_jobs.py 產生，不要手改
+│   └── crawlers/<task_name>.job.yml   # 17 個爬蟲 job，由 scripts/gen_crawler_jobs.py 產生，不要手改
 ├── scripts/gen_crawler_jobs.py  # 依 jsonl 產生 resources/crawlers/*.job.yml
 └── tests/                       # pytest 單元測試
 ```
@@ -90,7 +90,7 @@ run_etl notebook 依 crawler_config 的 to_etl 分流
 取代原本 AWS 的「S3 `ObjectCreated` 事件 → glue-trigger Lambda（在 terraform-aws-infra repo）→ Glue job / 直接複製」。
 
 - **觸發**：`gen_crawler_jobs.py` 替每支爬蟲 job 都產生一個 `etl` task，`crawl` 成功後以 `run_job_task` 觸發 `crawlerEtl`，只帶 `task_name`。
-- **分流**：與 Lambda 相同，`crawler_config` 的 `to_etl` 為字串 `true`（不分大小寫）才做 ETL，目前有 5 支：`countyAvgHospitalizedDay`、`potentialWindField`（排程暫停中）、`renewableEnergyPlant`、`solarPowerGeneration`、`windPowerGeneration`；其餘 16 支走複製。
+- **分流**：與 Lambda 相同，`crawler_config` 的 `to_etl` 為字串 `true`（不分大小寫）才做 ETL，目前有 5 支：`countyAvgHospitalizedDay`、`potentialWindField`（排程暫停中）、`renewableEnergyPlant`、`solarPowerGeneration`、`windPowerGeneration`；其餘 12 支走複製。
 - **並行**：`crawlerEtl` 的 `max_concurrent_runs` 是 50（與原本 Glue job 相同），並開啟 queue，超過上限的 run 會排隊而不是被略過。
 - **轉換**：`giscovery_crawler/etl.py`，依 `etl_config` 依序做 rename → drop → filter → cast，與 Glue 版本相同；`fillna` 在 Glue 版本被註解掉、沒有生效，這裡也不做。
 - **與 Glue 版本的差異**：
@@ -111,7 +111,7 @@ Databricks 版新增的階段，原本 AWS 沒有。把各種格式的地理資�
 
   | reader | task | 說明 |
   |---|---|---|
-  | `vector` | `debrisCoverage`、`debrisStream`、`geoSensitiveArea`、`historicalTyphoonFloodArea`、8 支 TDX 交通圖資 | RustGIS 直接讀 Shapefile zip / KML / GeoJSON 並重投影；`crs` 可覆蓋或補上 `.prj` |
+  | `vector` | `debrisCoverage`、`debrisStream`、`geoSensitiveArea`、`historicalTyphoonFloodArea`、4 支 TDX 交通圖資 | RustGIS 直接讀 Shapefile zip / KML / GeoJSON 並重投影；`crs` 可覆蓋或補上 `.prj` |
   | `json_points` | `cathayATM` | 依縣市分組的 JSON，`Latitude` / `Longitude` 轉點位，`Type` 展開成 `Type_<欄位>` |
   | `geocode` | `renewableEnergyPlant`、`medicalInstituteInfo` | 只有地址，經 Google Geocoding 轉成點位 |
 
@@ -174,7 +174,7 @@ ORDER BY started_at;
 
 ## TDX 交通圖資
 
-8 支爬蟲從 [TDX 運輸資料流通服務](https://tdx.transportdata.tw/) 的 GIS 圖資 API（`$format=GEOJSON`，WGS84）下載，共用 `giscovery_crawler/tdx.py`；`crawlers/<task_name>.py` 只是 re-export 它的 `main()`，差異都寫在 `crawler-config.jsonl`。
+4 支爬蟲從 [TDX 運輸資料流通服務](https://tdx.transportdata.tw/) 的 GIS 圖資 API（`$format=GEOJSON`，WGS84）下載，共用 `giscovery_crawler/tdx.py`；`crawlers/<task_name>.py` 只是 re-export 它的 `main()`，差異都寫在 `crawler-config.jsonl`。
 
 | Job | 地圖圖層 | 幾何 | API（`/api/basic/V3/Map/...`） | 呼叫次數 |
 |---|---|---|---|---|
@@ -182,21 +182,21 @@ ORDER BY started_at;
 | `railNetwork` | 軌道路網 | 線 | `Rail/Network/Line/OperatorCode/{key}`（實體路線） | 12 個營運業者 |
 | `airport` | 機場 | 點 | `Air/Network/Airport` | 1 |
 | `port` | 港口 | 點 | `Ferry/Network/Port` | 1 |
-| `bikeNetwork` | 自行車道路網 | 線 | `Bike/Network/CityBike/City/{key}` | 22 縣市 |
-| `freewayNetwork` | 國道路網 | 線 | `Road/Network/RoadClass/0` | 1 |
-| `expresswayNetwork` | 省道快速公路路網 | 線 | `Road/Network/RoadClass/1` | 1 |
-| `provincialRoadNetwork` | 省道路網 | 線 | `Road/Network/RoadClass/3` | 1 |
 
 - **設定欄位**：`download_url`（有 `{key}` 時依 `tdx_keys` 逐一代入）、`tdx_keys`、`tdx_key_field`（把 key 寫進屬性的欄位名，例如 `OperatorCode`、`CityCode`）、`secret_scope`（預設 `gis-scope`）、`file_format` 固定 `geojson`、`to_etl` 為 `false`（原封不動複製）。
 - **金鑰**：secret scope `gis-scope` 的 `tdx-client-id` / `tdx-client-secret`，以 Client Credentials 取 token（有效 24 小時，每個 run 只取一次）。
 - **合併**：同一支 job 依序呼叫每個 key，把 TDX 包在 `properties.model` 的屬性攤平（巢狀欄位展開成 `<欄位>_<子欄位>`），全部成功才合併寫成一個 `<task_name>.geojson`；單一 key 沒資料只印警告，全部沒資料就失敗。
 - **用量上限**（基礎會員，見 [訂閱收費](https://tdx.transportdata.tw/pricing)）：每把金鑰每分鐘 5 次，超過回 HTTP 429；每月 3 點，基礎服務 1,500 次或 150 MB 扣 1 點（兩者合併計算），用到 105% 會停權到月底。因此：
   - 每次呼叫（含取 token）至少間隔 13 秒。
-  - 8 支 job 共用一把金鑰，排程都在每月 5 日，台北時間 06:00 起每 15 分鐘一支，避免同時呼叫搶額度。
+  - TDX 的 job 共用一把金鑰，排程都在每月 5 日，台北時間 06:00 起每 15 分鐘一支，避免同時呼叫搶額度。
   - 429、5xx、逾時、連線錯誤等待 60 / 120 / 180 秒後重試，仍失敗就拋錯；其他非 200（401 / 403、點數用完等）不重試。
   - 回應不是 GeoJSON FeatureCollection（例如回 200 但內容是錯誤訊息）也視為失敗。
 - **失敗時不動既有資料**：任何呼叫最終失敗都會在寫檔前拋錯，crawlersink 的既有檔案不變；crawl 失敗時 etl、geo task 不會執行，etldestined、geoready 也不變。
 - TDX 不帶金鑰的呼叫會回 HTTP 401；在已登入 TDX 網站的瀏覽器裡測 API，會算進該帳號的用量。
+- **回應太大時不會回錯誤**：一次取全部時，GeoJSON 可能回 HTTP 200 但內容是空的（JSON 格式則是 `[]`），或回 HTTP 500；查詢條件不對時也可能回 HTTP 200 的 `{"message": ...}`。程式只接受 GeoJSON FeatureCollection，這些情況都會失敗、不寫檔。
+- **尚未收錄（待研究分批方式）**，2026-12-20 試跑結果：
+  - 自行車道路網（`Bike/Network/CityBike/City/{City}`）：新北市一次全取回 HTTP 500，`$top=5` 正常、`$top=300` 仍是 500；支援 `$skip` 分頁，但疑似是個別資料有問題，不一定是資料量。
+  - 國道、省道快速公路、省道路網（`Road/Network/RoadClass/{0|1|3}`）：一次全取回空內容，`$top=500` 正常，不支援 `$skip`。可能的做法是先用 `Basic/Road/Facility/Track/RoadClass/{RoadClass}` 取道路名稱清單，再依名稱逐條呼叫 `Road/Network/RoadClass/{RoadClass}/RoadName/{RoadName}`（名稱格式如 `國1`，未驗證）。RoadClass 0 = 國道、3 = 省道一般道路（已確認），1 = 省道快速公路（未確認）。
 
 ## 排程
 
@@ -204,7 +204,7 @@ jsonl 的 `schedule` 欄位沿用 AWS EventBridge 的 6 欄位 cron（分 時 �
 
 改排程的流程：改 jsonl → `python projects/giscovery/scripts/gen_crawler_jobs.py` → commit 兩者。CI 會用 `--check` 確認 yml 與 jsonl 一致。
 
-TDX 交通圖資的 8 支是每月 5 日、彼此錯開 15 分鐘（原因見「TDX 交通圖資」），新增 TDX task 時也要錯開。
+TDX 交通圖資是每月 5 日、彼此錯開 15 分鐘（原因見「TDX 交通圖資」），新增 TDX task 時也要錯開。
 
 ## 排程固定暫停的爬蟲
 

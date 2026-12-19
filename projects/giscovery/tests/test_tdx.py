@@ -9,10 +9,7 @@ from giscovery_crawler import tdx
 PROJECT_DIR = Path(__file__).resolve().parents[1]
 CRAWLER_JSONL = PROJECT_DIR / "config" / "crawler-config.jsonl"
 GEO_JSONL = PROJECT_DIR / "config" / "geo-config.jsonl"
-TDX_TASKS = [
-    "railStation", "railNetwork", "airport", "port", "bikeNetwork",
-    "freewayNetwork", "expresswayNetwork", "provincialRoadNetwork",
-]
+TDX_TASKS = ["railStation", "railNetwork", "airport", "port"]
 
 
 def _jsonl(path):

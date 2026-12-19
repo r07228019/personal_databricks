@@ -105,38 +105,6 @@
       "file": "port/port.parquet",
       "color": "#148f77",
       "note": "資料來源：TDX 運輸資料流通服務"
-    },
-    {
-      "id": "bikeNetwork",
-      "category": "transport",
-      "title": "自行車道路網",
-      "file": "bikeNetwork/bikeNetwork.parquet",
-      "color": "#28b463",
-      "note": "資料來源：TDX 運輸資料流通服務"
-    },
-    {
-      "id": "freewayNetwork",
-      "category": "transport",
-      "title": "國道路網",
-      "file": "freewayNetwork/freewayNetwork.parquet",
-      "color": "#1b4f72",
-      "note": "資料來源：TDX 運輸資料流通服務"
-    },
-    {
-      "id": "expresswayNetwork",
-      "category": "transport",
-      "title": "省道快速公路路網",
-      "file": "expresswayNetwork/expresswayNetwork.parquet",
-      "color": "#7d3c98",
-      "note": "資料來源：TDX 運輸資料流通服務"
-    },
-    {
-      "id": "provincialRoadNetwork",
-      "category": "transport",
-      "title": "省道路網",
-      "file": "provincialRoadNetwork/provincialRoadNetwork.parquet",
-      "color": "#ca6f1e",
-      "note": "資料來源：TDX 運輸資料流通服務"
     }
   ]
 }
