@@ -6,7 +6,7 @@
 
 | 專案 | 內容 | 說明文件 |
 |---|---|---|
-| giscovery | 13 支地理資料爬蟲 → ETL / 複製 → 地理標準化（GeoParquet），含設定同步、執行紀錄（log 表）與地圖 App（`giscovery-map`） | [projects/giscovery/README.md](projects/giscovery/README.md) |
+| giscovery | 17 支地理資料爬蟲（含 TDX 交通圖資）→ ETL / 複製 → 地理標準化（GeoParquet），含設定同步、執行紀錄（log 表）與地圖 App（`giscovery-map`） | [projects/giscovery/README.md](projects/giscovery/README.md) |
 
 ## 目錄結構
 

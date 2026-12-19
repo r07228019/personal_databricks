@@ -43,8 +43,8 @@ def minimal_catalog(**layer_overrides):
 
 def test_shipped_catalog_is_valid():
     catalog = load_catalog(CONFIG_PATH)
-    assert [c.id for c in catalog.categories] == ["finance", "disaster", "medical", "energy"]
-    assert all(layer.category in {"finance", "disaster", "medical", "energy"} for layer in catalog.layers)
+    assert [c.id for c in catalog.categories] == ["finance", "disaster", "medical", "energy", "transport"]
+    assert all(layer.category in {"finance", "disaster", "medical", "energy", "transport"} for layer in catalog.layers)
 
 
 def test_catalog_covers_every_geo_config_task():
@@ -236,7 +236,7 @@ def client(tmp_path, monkeypatch):
 
 def test_api_catalog_lists_layers_with_status(client):
     body = client.get("/api/catalog").json()
-    assert [c["id"] for c in body["categories"]] == ["finance", "disaster", "medical", "energy"]
+    assert [c["id"] for c in body["categories"]] == ["finance", "disaster", "medical", "energy", "transport"]
     atm = next(layer for layer in body["layers"] if layer["id"] == "cathayATM")
     assert atm["status"]["feature_count"] == 1 and atm["status"]["geometry_type"] == "point"
     assert "file" not in atm

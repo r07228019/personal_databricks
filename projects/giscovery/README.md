@@ -6,7 +6,7 @@
 
 | 類別 | Job | 內容 |
 |---|---|---|
-| giscovery | `<task_name>` × 13（如 `cathayATM`、`debrisCoverage`） | 從原本 AWS 版爬蟲專案移植的 13 支爬蟲，各自排程、各自一個 job，下載檔案到 UC Volume |
+| giscovery | `<task_name>` × 17（如 `cathayATM`、`railStation`） | 17 支爬蟲，各自排程、各自一個 job，下載檔案到 UC Volume：13 支從原本 AWS 版爬蟲專案移植，4 支是 TDX 交通圖資（見「TDX 交通圖資」） |
 | giscovery | `crawlerEtl` | 爬蟲的後處理（移植自原本的 glue-trigger Lambda 與 Glue job），每支爬蟲 job 爬完後觸發，可多個 run 並行：`to_etl=true` 做 ETL，其餘原封不動複製到 etldestined |
 | giscovery | `geoNormalize` | 地理標準化層：crawlerEtl 完成後觸發，用 [RustGIS](https://github.com/opengeos/RustGIS) 把 etldestined 的地理資料轉成 EPSG:4326 GeoParquet 到 geoready；只有地址的資料以 Google Geocoding 轉座標 |
 | config | `updateGiscoveryConfig` | 把 jsonl 設定檔同步到 Delta table（取代原本的 DynamoDB），並建立執行紀錄表 `gis.log.giscovery_run_log`；無排程，GitHub Actions 部署完會自動執行，也可手動執行 |
@@ -37,19 +37,19 @@ projects/giscovery/
 │   ├── app.yaml / requirements.txt
 │   └── static/                  # 前端（index.html、app.js、app.css、favicon）
 ├── jobs/                        # job 程式；notebook 所在目錄，Databricks 上會自動加進 sys.path
-│   ├── run_crawler.py           # 13 個爬蟲 job 共用的 notebook 進入點（參數 task_name）
+│   ├── run_crawler.py           # 17 個爬蟲 job 共用的 notebook 進入點（參數 task_name）
 │   ├── run_etl.py               # crawlerEtl job 的 notebook（參數 task_name）
 │   ├── run_geo.py               # geoNormalize job 的 notebook（參數 task_name）
 │   ├── update_giscovery_config.py   # jsonl → Delta 設定表、建立 log 表的 notebook
 │   ├── config_sync.py
 │   ├── crawlers/<task_name>.py  # 各支爬蟲，介面 main(sink, params)
-│   └── giscovery_crawler/       # 共用模組：config / sink / datagov / http / runner / schedule / etl / passthrough / geo / geocode
+│   └── giscovery_crawler/       # 共用模組：config / sink / datagov / http / runner / schedule / etl / passthrough / geo / geocode / tdx
 ├── resources/
 │   ├── crawler_etl.job.yml      # 共用的後處理 job（crawlerEtl：ETL 或複製）
 │   ├── geo_normalize.job.yml    # 共用的地理標準化 job（geoNormalize）
 │   ├── update_giscovery_config.job.yml
 │   ├── giscovery_map.app.yml    # 地圖 App
-│   └── crawlers/<task_name>.job.yml   # 13 個爬蟲 job，由 scripts/gen_crawler_jobs.py 產生，不要手改
+│   └── crawlers/<task_name>.job.yml   # 17 個爬蟲 job，由 scripts/gen_crawler_jobs.py 產生，不要手改
 ├── scripts/gen_crawler_jobs.py  # 依 jsonl 產生 resources/crawlers/*.job.yml
 └── tests/                       # pytest 單元測試
 ```
@@ -83,14 +83,14 @@ run_etl notebook 依 crawler_config 的 to_etl 分流
 - 設定表只有 `task_name`、`config_json`（整行 JSON 字串）、`updated_at` 三欄，不把 JSON 展開，因為 `etl_config` 的 nested key 含 `(`、`/` 等 Delta 不允許的字元。
 - 檔名規則沿用原本 S3 的 key：多數是 `<task_name>.<file_format>`；`soilLiquefaction` 是每個縣市一個 `liquefaction_<代碼>_<縣市>_<l|m|h>.json`；`CWB` 是 `<資料夾>_<原檔名>`。
 - Volume 內同名檔案直接覆蓋（`common.storage.write_bytes`：先寫暫存檔、確認大小後 `os.replace`）。
-- 爬蟲寫入前會先檢查內容（`giscovery_crawler/sink.py` 的 `validate_content`），不符就拋 `InvalidContentError`、job 失敗，既有檔案不會被覆蓋：所有檔案不可為空、開頭不可是 HTML；zip / ods 要有 zip 簽章；kml 要是含 `<kml>` 的 XML；json 要能解析。來源網站擋掉境外 IP 時常回 HTTP 200 的 HTML 錯誤頁（例如水利署防火牆的 Request Rejected），以前會被當成資料存下來。
+- 爬蟲寫入前會先檢查內容（`giscovery_crawler/sink.py` 的 `validate_content`），不符就拋 `InvalidContentError`、job 失敗，既有檔案不會被覆蓋：所有檔案不可為空、開頭不可是 HTML；zip / ods 要有 zip 簽章；kml 要是含 `<kml>` 的 XML；json / geojson 要能解析。來源網站擋掉境外 IP 時常回 HTTP 200 的 HTML 錯誤頁（例如水利署防火牆的 Request Rejected），以前會被當成資料存下來。
 
 ## ETL 階段
 
 取代原本 AWS 的「S3 `ObjectCreated` 事件 → glue-trigger Lambda（在 terraform-aws-infra repo）→ Glue job / 直接複製」。
 
 - **觸發**：`gen_crawler_jobs.py` 替每支爬蟲 job 都產生一個 `etl` task，`crawl` 成功後以 `run_job_task` 觸發 `crawlerEtl`，只帶 `task_name`。
-- **分流**：與 Lambda 相同，`crawler_config` 的 `to_etl` 為字串 `true`（不分大小寫）才做 ETL，目前有 5 支：`countyAvgHospitalizedDay`、`potentialWindField`（排程暫停中）、`renewableEnergyPlant`、`solarPowerGeneration`、`windPowerGeneration`；其餘 8 支走複製。
+- **分流**：與 Lambda 相同，`crawler_config` 的 `to_etl` 為字串 `true`（不分大小寫）才做 ETL，目前有 5 支：`countyAvgHospitalizedDay`、`potentialWindField`（排程暫停中）、`renewableEnergyPlant`、`solarPowerGeneration`、`windPowerGeneration`；其餘 12 支走複製。
 - **並行**：`crawlerEtl` 的 `max_concurrent_runs` 是 50（與原本 Glue job 相同），並開啟 queue，超過上限的 run 會排隊而不是被略過。
 - **轉換**：`giscovery_crawler/etl.py`，依 `etl_config` 依序做 rename → drop → filter → cast，與 Glue 版本相同；`fillna` 在 Glue 版本被註解掉、沒有生效，這裡也不做。
 - **與 Glue 版本的差異**：
@@ -111,11 +111,12 @@ Databricks 版新增的階段，原本 AWS 沒有。把各種格式的地理資�
 
   | reader | task | 說明 |
   |---|---|---|
-  | `vector` | `debrisCoverage`、`debrisStream`、`geoSensitiveArea`、`historicalTyphoonFloodArea` | RustGIS 直接讀 Shapefile zip / KML 並重投影；`crs` 可覆蓋或補上 `.prj` |
+  | `vector` | `debrisCoverage`、`debrisStream`、`geoSensitiveArea`、`historicalTyphoonFloodArea`、4 支 TDX 交通圖資 | RustGIS 直接讀 Shapefile zip / KML / GeoJSON 並重投影；`crs` 可覆蓋或補上 `.prj` |
   | `json_points` | `cathayATM` | 依縣市分組的 JSON，`Latitude` / `Longitude` 轉點位，`Type` 展開成 `Type_<欄位>` |
   | `geocode` | `renewableEnergyPlant`、`medicalInstituteInfo` | 只有地址，經 Google Geocoding 轉成點位 |
 
 - **輸出**：`/Volumes/gis/giscovery/geoready/<task_name>/<task_name>.parquet`；一個檔有多個圖層時（KML 同時有面與點）是 `<task_name>_<圖層>.parquet`，例如 `historicalTyphoonFloodArea_polygons.parquet`。這次沒產出的舊 parquet 會刪除。`geoready` Volume 不存在時會自動建立。
+- **一個圖層只能有一種幾何**（點、線、面；`Multi*` 與單一幾何算同一種）：RustGIS 會把 KML 依幾何拆成多個圖層，但 GeoJSON 裡點線混合時不會拆。所以每個圖層先寫到暫存目錄、檢查幾何類型（`check_single_geometry_family`），混合或含 `GeometryCollection` 就拋 `MixedGeometryError`、run 失敗，geoready 的既有檔案不會被覆蓋。點、線、面的資料要拆成不同 task。
 - **資料本身的狀況**：
   - `geoSensitiveArea` 的 zip 沒有 `.prj`。座標值 x≈13.39M、y≈2.64M 是 Web Mercator，所以設 `"crs": "EPSG:3857"`，換算後落在台南。若照 EPSG:3826 解讀，會落在太平洋上。
   - `historicalTyphoonFloodArea` 的 KML 用了 `xsi:schemaLocation`，卻沒宣告 `xmlns:xsi`，RustGIS 0.8 會拒讀，所以先補上宣告再讀。
@@ -171,11 +172,39 @@ WHERE pipeline_run_id = <爬蟲 job run id>
 ORDER BY started_at;
 ```
 
+## TDX 交通圖資
+
+4 支爬蟲從 [TDX 運輸資料流通服務](https://tdx.transportdata.tw/) 的 GIS 圖資 API（`$format=GEOJSON`，WGS84）下載，共用 `giscovery_crawler/tdx.py`；`crawlers/<task_name>.py` 只是 re-export 它的 `main()`，差異都寫在 `crawler-config.jsonl`。
+
+| Job | 地圖圖層 | 幾何 | API（`/api/basic/V3/Map/...`） | 呼叫次數 |
+|---|---|---|---|---|
+| `railStation` | 軌道車站 | 點 | `Rail/Network/Station/OperatorCode/{key}` | 9 個營運業者 |
+| `railNetwork` | 軌道路網 | 線 | `Rail/Network/Line/OperatorCode/{key}`（實體路線） | 12 個營運業者 |
+| `airport` | 機場 | 點 | `Air/Network/Airport` | 1 |
+| `port` | 港口 | 點 | `Ferry/Network/Port` | 1 |
+
+- **設定欄位**：`download_url`（有 `{key}` 時依 `tdx_keys` 逐一代入）、`tdx_keys`、`tdx_key_field`（把 key 寫進屬性的欄位名，例如 `OperatorCode`、`CityCode`）、`secret_scope`（預設 `gis-scope`）、`file_format` 固定 `geojson`、`to_etl` 為 `false`（原封不動複製）。
+- **金鑰**：secret scope `gis-scope` 的 `tdx-client-id` / `tdx-client-secret`，以 Client Credentials 取 token（有效 24 小時，每個 run 只取一次）。
+- **合併**：同一支 job 依序呼叫每個 key，把 TDX 包在 `properties.model` 的屬性攤平（巢狀欄位展開成 `<欄位>_<子欄位>`），全部成功才合併寫成一個 `<task_name>.geojson`；單一 key 沒資料只印警告，全部沒資料就失敗。
+- **用量上限**（基礎會員，見 [訂閱收費](https://tdx.transportdata.tw/pricing)）：每把金鑰每分鐘 5 次，超過回 HTTP 429；每月 3 點，基礎服務 1,500 次或 150 MB 扣 1 點（兩者合併計算），用到 105% 會停權到月底。因此：
+  - 每次呼叫（含取 token）至少間隔 13 秒。
+  - TDX 的 job 共用一把金鑰，排程都在每月 5 日，台北時間 06:00 起每 15 分鐘一支，避免同時呼叫搶額度。
+  - 429、5xx、逾時、連線錯誤等待 60 / 120 / 180 秒後重試，仍失敗就拋錯；其他非 200（401 / 403、點數用完等）不重試。
+  - 回應不是 GeoJSON FeatureCollection（例如回 200 但內容是錯誤訊息）也視為失敗。
+- **失敗時不動既有資料**：任何呼叫最終失敗都會在寫檔前拋錯，crawlersink 的既有檔案不變；crawl 失敗時 etl、geo task 不會執行，etldestined、geoready 也不變。
+- TDX 不帶金鑰的呼叫會回 HTTP 401；在已登入 TDX 網站的瀏覽器裡測 API，會算進該帳號的用量。
+- **回應太大時不會回錯誤**：一次取全部時，GeoJSON 可能回 HTTP 200 但內容是空的（JSON 格式則是 `[]`），或回 HTTP 500；查詢條件不對時也可能回 HTTP 200 的 `{"message": ...}`。程式只接受 GeoJSON FeatureCollection，這些情況都會失敗、不寫檔。
+- **尚未收錄（待研究分批方式）**，2026-12-20 試跑結果：
+  - 自行車道路網（`Bike/Network/CityBike/City/{City}`）：新北市一次全取回 HTTP 500，`$top=5` 正常、`$top=300` 仍是 500；支援 `$skip` 分頁，但疑似是個別資料有問題，不一定是資料量。
+  - 國道、省道快速公路、省道路網（`Road/Network/RoadClass/{0|1|3}`）：一次全取回空內容，`$top=500` 正常，不支援 `$skip`。可能的做法是先用 `Basic/Road/Facility/Track/RoadClass/{RoadClass}` 取道路名稱清單，再依名稱逐條呼叫 `Road/Network/RoadClass/{RoadClass}/RoadName/{RoadName}`（名稱格式如 `國1`，未驗證）。RoadClass 0 = 國道、3 = 省道一般道路（已確認），1 = 省道快速公路（未確認）。
+
 ## 排程
 
 jsonl 的 `schedule` 欄位沿用 AWS EventBridge 的 6 欄位 cron（分 時 日 月 週 年），`projects/giscovery/scripts/gen_crawler_jobs.py` 會轉成 Databricks 的 Quartz cron（前面補秒），時區 `Asia/Taipei`。
 
 改排程的流程：改 jsonl → `python projects/giscovery/scripts/gen_crawler_jobs.py` → commit 兩者。CI 會用 `--check` 確認 yml 與 jsonl 一致。
+
+TDX 交通圖資是每月 5 日、彼此錯開 15 分鐘（原因見「TDX 交通圖資」），新增 TDX task 時也要錯開。
 
 ## 排程固定暫停的爬蟲
 
@@ -201,7 +230,7 @@ Databricks App `giscovery-map`（bundle resource `giscoveryMap`）：把 georead
     - 依 [Nominatim 使用政策](https://operations.osmfoundation.org/policies/nominatim/)：只在按 Enter 時查（政策禁止邊打邊提示）、所有使用者合計每秒最多 1 次、帶可辨識 app 的 User-Agent、結果在記憶體快取 24 小時（最多 500 筆，含查無結果），並標示 OSM 出處。
     - 台灣門牌地址連寫（例如「臺北市信義區市府路1號」）Nominatim 查不到，後端會先改寫成「臺北市, 信義區, 市府路 1 號」再查；郵遞區號、村里鄰、「號之 N」與樓層會略過。門牌查不查得到取決於 OSM 有沒有這筆門牌資料。
   - 指北針（右上，點擊回正北）、比例尺與游標所在位置的 WGS84 經緯度（左下）、全螢幕、定位到我的位置。
-  - 圖層側欄依類別（金融、災害、醫療、能源）分組，類別用開關、圖層用勾選框控制顯示（類別關閉時整組隱藏，圖層各自的勾選會保留）；側欄標題與各類別標示已開啟／總圖層數；類別可點左側箭頭收合（只收合清單，不影響圖層顯示）；每個圖層顯示圖徵數、geoready 檔案更新時間。
+  - 圖層側欄依類別（金融、災害、醫療、能源、交通）分組，類別用開關、圖層用勾選框控制顯示（類別關閉時整組隱藏，圖層各自的勾選會保留）；側欄標題與各類別標示已開啟／總圖層數；類別可點左側箭頭收合（只收合清單，不影響圖層顯示）；每個圖層顯示圖徵數、geoready 檔案更新時間。
   - 圖層順序：拖曳右側把手調整，類別內的圖層可拖、類別之間可整組拖（鍵盤：把手上按上下鍵）；拖曳時項目跟著游標移動、其他項目滑動讓位（系統開啟「減少動態效果」時改為直接換位）；側欄越上面的圖層畫在越上層，圖例同順序。預設依 `layers.json` 的類別順序，類別內點在線上、線在面上。
   - 圖層選單：對圖層按右鍵（觸控長按、鍵盤用選單鍵或 Shift+F10）有「縮放至此圖層」、「平移至此圖層」（移到圖層範圍中心、縮放不變）、「顯示屬性表格」、「重設圖層順序」；縮放、平移會順便開啟該圖層，開屬性表格只載入資料、不改圖層開關。
   - 屬性表格：一次顯示一個圖層，固定在地圖下方、寬度與地圖同寬，拖曳上緣調整高度（鍵盤：上下鍵；地圖至少保留 160 px），比例尺、座標與圖例跟著上移；手機版開啟時取代底部的圖層抽屜，關閉後恢復。只渲染畫面內的列（虛擬捲動），上萬筆的圖層也順；點欄位標題依序遞增、遞減、恢復原順序排序（空值排最後）；點一列會在地圖上高亮並移到該圖徵（圖層關閉時只移動地圖、看不到高亮），在地圖點選圖徵時表格也會捲到並標示對應列。
@@ -231,6 +260,7 @@ Databricks App `giscovery-map`（bundle resource `giscoveryMap`）：把 georead
    - `sink.write(file_name, content)` 寫檔（`bytes` 或 `str`），回傳完整路徑；寫入前會依副檔名檢查內容（見「設定與資料流」）。
    - 需要密碼時改成 `main(sink, params, secrets)`，`secrets(scope, key)` 對應 `dbutils.secrets.get`。
    - data.gov.tw 的搜尋用 `giscovery_crawler.datagov`，HTTP 用 `giscovery_crawler.http`。
+   - TDX GIS 圖資不用另寫程式：`from giscovery_crawler.tdx import main`，API 與 key 寫在 jsonl（見「TDX 交通圖資」）。
 3. `python projects/giscovery/scripts/gen_crawler_jobs.py` 產生 job yml。
 4. 需要 ETL 時：jsonl 設 `"to_etl": "true"`，並在 `etl-config.jsonl` 加同一個 `task_name` 的轉換設定；否則爬完的檔會原封不動複製到 etldestined。
 5. 需要轉成 GeoParquet 時：在 `geo-config.jsonl` 加一行（`task_name` + `reader`），再重新產生 job yml；並在 `apps/giscovery_map/layers.json` 加對應的圖層，地圖 App 才會顯示。

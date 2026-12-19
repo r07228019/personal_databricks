@@ -3,7 +3,8 @@
     {"id": "finance", "title": "金融"},
     {"id": "disaster", "title": "災害"},
     {"id": "medical", "title": "醫療"},
-    {"id": "energy", "title": "能源"}
+    {"id": "energy", "title": "能源"},
+    {"id": "transport", "title": "交通"}
   ],
   "layers": [
     {
@@ -71,6 +72,39 @@
       "color": "#e6a700",
       "default_visible": true,
       "note": "座標由 Google Geocoding API 依地址轉換"
+    },
+    {
+      "id": "railStation",
+      "category": "transport",
+      "title": "軌道車站",
+      "file": "railStation/railStation.parquet",
+      "color": "#b03a2e",
+      "cluster": true,
+      "note": "資料來源：TDX 運輸資料流通服務"
+    },
+    {
+      "id": "railNetwork",
+      "category": "transport",
+      "title": "軌道路網",
+      "file": "railNetwork/railNetwork.parquet",
+      "color": "#5d6d7e",
+      "note": "資料來源：TDX 運輸資料流通服務"
+    },
+    {
+      "id": "airport",
+      "category": "transport",
+      "title": "機場",
+      "file": "airport/airport.parquet",
+      "color": "#2471a3",
+      "note": "資料來源：TDX 運輸資料流通服務"
+    },
+    {
+      "id": "port",
+      "category": "transport",
+      "title": "港口",
+      "file": "port/port.parquet",
+      "color": "#148f77",
+      "note": "資料來源：TDX 運輸資料流通服務"
     }
   ]
 }

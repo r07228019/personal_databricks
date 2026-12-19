@@ -6,13 +6,17 @@ from pathlib import Path
 import pytest
 
 from giscovery_crawler.geo import (
+    MixedGeometryError,
+    check_single_geometry_family,
     fix_kml_namespaces,
+    geometry_families,
     json_points_features,
     layer_output_name,
     parse_coordinate,
     parse_geo_config,
     read_address_table,
     stale_outputs,
+    wkb_geometry_family,
 )
 
 GEO_JSONL = Path(__file__).resolve().parents[1] / "config" / "geo-config.jsonl"
@@ -103,6 +107,43 @@ def test_stale_outputs(tmp_path):
     assert stale_outputs(str(tmp_path / "missing"), []) == []
 
 
+def _wkb(code: int, little_endian: bool = True) -> bytes:
+    return (b"\x01" + struct.pack("<I", code)) if little_endian else (b"\x00" + struct.pack(">I", code))
+
+
+@pytest.mark.parametrize(
+    "wkb, family",
+    [
+        (_wkb(1), "point"),
+        (_wkb(4, little_endian=False), "point"),
+        (_wkb(2), "line"),
+        (_wkb(1005), "line"),  # ISO MultiLineString Z
+        (_wkb(0x80000003), "polygon"),  # EWKB Polygon Z
+        (_wkb(0x20000006), "polygon"),  # EWKB MultiPolygon with SRID
+        (_wkb(7), "collection"),
+    ],
+)
+def test_wkb_geometry_family(wkb, family):
+    assert wkb_geometry_family(wkb) == family
+
+
+@pytest.mark.parametrize("wkb", [b"", b"\x05\x00\x00\x00\x01", _wkb(99)])
+def test_wkb_geometry_family_rejects_invalid(wkb):
+    with pytest.raises(ValueError):
+        wkb_geometry_family(wkb)
+
+
+def test_check_single_geometry_family():
+    families = geometry_families([_wkb(2), _wkb(5), None])
+    assert families == {"line"}
+    check_single_geometry_family(families, "ok")
+    check_single_geometry_family(set(), "empty")
+    with pytest.raises(MixedGeometryError, match="point"):
+        check_single_geometry_family(geometry_families([_wkb(1), _wkb(2)]), "mixed")
+    with pytest.raises(MixedGeometryError):
+        check_single_geometry_family({"collection"}, "collection")
+
+
 # ---------------------------------------------------------------------------
 # RustGIS-backed tests: run when rustgis (Python >= 3.12) is installed.
 # ---------------------------------------------------------------------------
@@ -151,3 +192,39 @@ def test_export_features_writes_geoparquet(tmp_path):
     assert pq.read_table(layer.path).column("name").to_pylist() == ["x"]
     with pytest.raises(ValueError):
         export_features([], "cathayATM", str(tmp_path))
+
+
+def _write_geojson(path: Path, features: list) -> None:
+    path.write_text(json.dumps({"type": "FeatureCollection", "features": features}, ensure_ascii=False), encoding="utf-8")
+
+
+def test_export_vector_file_reads_geojson_lines(tmp_path):
+    pytest.importorskip("rustgis")
+    pq = pytest.importorskip("pyarrow.parquet")
+    from giscovery_crawler.geo import export_vector_file
+
+    src = tmp_path / "railNetwork.geojson"
+    _write_geojson(src, [
+        {"type": "Feature", "geometry": {"type": "LineString", "coordinates": [[121, 25], [121.1, 25.1]]},
+         "properties": {"OperatorCode": "THSR", "LineName": "台灣高鐵"}},
+        {"type": "Feature", "geometry": {"type": "MultiLineString", "coordinates": [[[120, 23], [120.2, 23.2]]]},
+         "properties": {"OperatorCode": "TRA", "LineName": "臺鐵"}},
+    ])
+    (layer,) = export_vector_file(str(src), "railNetwork", str(tmp_path))
+    assert layer.file_name == "railNetwork.parquet" and layer.features == 2
+    assert pq.read_table(layer.path).column("LineName").to_pylist() == ["台灣高鐵", "臺鐵"]
+
+
+def test_export_vector_file_rejects_mixed_geojson(tmp_path):
+    # RustGIS does not split a GeoJSON with points and lines into separate layers, so the export must fail
+    pytest.importorskip("rustgis")
+    pytest.importorskip("pyarrow.parquet")
+    from giscovery_crawler.geo import export_vector_file
+
+    src = tmp_path / "mixed.geojson"
+    _write_geojson(src, [
+        {"type": "Feature", "geometry": {"type": "Point", "coordinates": [121, 25]}, "properties": {"a": 1}},
+        {"type": "Feature", "geometry": {"type": "LineString", "coordinates": [[121, 25], [121.1, 25.1]]}, "properties": {"a": 2}},
+    ])
+    with pytest.raises(MixedGeometryError):
+        export_vector_file(str(src), "mixed", str(tmp_path))
