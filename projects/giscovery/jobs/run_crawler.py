@@ -2,7 +2,7 @@
 # MAGIC %md
 # MAGIC # run_crawler
 # MAGIC
-# MAGIC giscovery 13 支爬蟲共用的進入點。每個爬蟲 job 都跑這個 notebook，只差 `task_name` 參數。
+# MAGIC giscovery 21 支爬蟲共用的進入點。每個爬蟲 job 都跑這個 notebook，只差 `task_name` 參數。
 # MAGIC
 # MAGIC 流程：從 Delta table 讀該 task 的設定 → 載入 `crawlers/<task_name>.py` → 呼叫 `main(sink, params)` →
 # MAGIC 檔案寫進 `/Volumes/<catalog>/<schema>/<volume>/<task_name>/`。

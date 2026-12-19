@@ -5,3 +5,11 @@
 {"task_name": "historicalTyphoonFloodArea", "reader": "vector"}
 {"task_name": "medicalInstituteInfo", "reader": "geocode", "address_column": "地址"}
 {"task_name": "renewableEnergyPlant", "reader": "geocode", "address_column": "Address"}
+{"task_name": "railStation", "reader": "vector"}
+{"task_name": "railNetwork", "reader": "vector"}
+{"task_name": "airport", "reader": "vector"}
+{"task_name": "port", "reader": "vector"}
+{"task_name": "bikeNetwork", "reader": "vector"}
+{"task_name": "freewayNetwork", "reader": "vector"}
+{"task_name": "expresswayNetwork", "reader": "vector"}
+{"task_name": "provincialRoadNetwork", "reader": "vector"}

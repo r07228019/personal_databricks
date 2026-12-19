@@ -2,9 +2,12 @@
 
 geo_config 每筆設定的 reader 決定怎麼讀：
 
-    vector       Shapefile zip、KML 等 RustGIS 能直接讀的檔案；crs 可覆蓋 .prj（沒有 .prj 時必填）
+    vector       Shapefile zip、KML、GeoJSON 等 RustGIS 能直接讀的檔案；crs 可覆蓋 .prj（沒有 .prj 時必填）
     json_points  依群組分好的 JSON 點位（{group: [record, ...]}），x / y 指定經緯度欄位
     geocode      只有地址的表格（CSV / ODS），地址經 Google Geocoding 轉成點位（見 geocode.py）
+
+GIS 圖層只能有一種幾何（點 / 線 / 面）：RustGIS 會把 KML 依幾何拆成多個圖層，但 GeoJSON 裡點線混合時
+不會拆，所以每個輸出圖層寫好後都會檢查（check_single_geometry_family），混合就拋錯、不寫入 geoready。
 
 RustGIS 只在 Databricks 上的 job 環境（serverless environment 3 以上，Python 3.12）才需要；
 本模組的純函式不 import rustgis，方便在 CI 測試。
@@ -14,6 +17,7 @@ import json
 import math
 import os
 import re
+import struct
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
@@ -172,6 +176,47 @@ def stale_outputs(output_dir: str, keep: Iterable[str]) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
+# 幾何類型檢查：一個圖層只能有一種幾何（Multi* 與單一幾何視為同一種）
+# ---------------------------------------------------------------------------
+
+# WKB geometry type code -> family; 7 = GeometryCollection, which no single map layer style can draw
+_WKB_FAMILY = {1: "point", 4: "point", 2: "line", 5: "line", 3: "polygon", 6: "polygon", 7: "collection"}
+
+
+class MixedGeometryError(ValueError):
+    """同一個圖層有多種幾何類型（或含 GeometryCollection）。"""
+
+
+def wkb_geometry_family(wkb: bytes) -> str:
+    """WKB → point / line / polygon / collection。支援 ISO（Z / M 加 1000 / 2000 / 3000）與 EWKB 旗標。"""
+    if len(wkb) < 5 or wkb[0] not in (0, 1):
+        raise ValueError(f"不是合法的 WKB（開頭 {bytes(wkb[:5])!r}）")
+    (code,) = struct.unpack("<I" if wkb[0] == 1 else ">I", wkb[1:5])
+    base = (code & 0x1FFFFFFF) % 1000  # drop EWKB Z / M / SRID flags, then the ISO Z / M offset
+    if base not in _WKB_FAMILY:
+        raise ValueError(f"未知的 WKB 幾何類型 {code}")
+    return _WKB_FAMILY[base]
+
+
+def geometry_families(wkb_values: Iterable[bytes | None]) -> set[str]:
+    return {wkb_geometry_family(w) for w in wkb_values if w}
+
+
+def check_single_geometry_family(families: set[str], layer_name: str) -> None:
+    if len(families) > 1 or "collection" in families:
+        raise MixedGeometryError(
+            f"{layer_name}: 同一圖層有多種幾何類型 {sorted(families)}；GIS 圖層只能有一種（點、線、面要拆成不同 task），"
+            "不寫入 geoready"
+        )
+
+
+def parquet_geometry_families(path: str) -> set[str]:
+    import pyarrow.parquet as pq
+
+    return geometry_families(pq.read_table(path, columns=["geometry"]).column("geometry").to_pylist())
+
+
+# ---------------------------------------------------------------------------
 # RustGIS：讀檔、轉 EPSG:4326、寫 GeoParquet
 # ---------------------------------------------------------------------------
 
@@ -204,6 +249,8 @@ def _export(session, layers: list, task_name: str, out_dir: str) -> list[Exporte
         path = os.path.join(out_dir, file_name)
         # GeoParquet without a "crs" key means OGC:CRS84 (lon/lat), i.e. EPSG:4326 axis order lon, lat
         result = layer.to_file(path, crs=OUTPUT_CRS)
+        # Written to the local work dir first, so a mixed layer fails before anything reaches geoready
+        check_single_geometry_family(parquet_geometry_families(path), layer.name)
         exported.append(
             ExportedLayer(file_name, path, layer.name, layer.type, int(result.get("features", layer.count)), layer.bounds)
         )
@@ -212,7 +259,7 @@ def _export(session, layers: list, task_name: str, out_dir: str) -> list[Exporte
 
 
 def export_vector_file(path: str, task_name: str, out_dir: str, *, crs: str | None = None) -> list[ExportedLayer]:
-    """用 RustGIS 讀 Shapefile zip / KML 等檔案，每個圖層各寫一個 EPSG:4326 GeoParquet。
+    """用 RustGIS 讀 Shapefile zip / KML / GeoJSON 等檔案，每個圖層各寫一個 EPSG:4326 GeoParquet。
 
     path 的檔名主檔名應為 task_name（多圖層時才能正確去掉前綴）。crs 會覆蓋 Shapefile 的 .prj。
     """

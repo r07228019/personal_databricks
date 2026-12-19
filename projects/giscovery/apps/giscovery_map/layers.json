@@ -3,7 +3,8 @@
     {"id": "finance", "title": "金融"},
     {"id": "disaster", "title": "災害"},
     {"id": "medical", "title": "醫療"},
-    {"id": "energy", "title": "能源"}
+    {"id": "energy", "title": "能源"},
+    {"id": "transport", "title": "交通"}
   ],
   "layers": [
     {
@@ -71,6 +72,71 @@
       "color": "#e6a700",
       "default_visible": true,
       "note": "座標由 Google Geocoding API 依地址轉換"
+    },
+    {
+      "id": "railStation",
+      "category": "transport",
+      "title": "軌道車站",
+      "file": "railStation/railStation.parquet",
+      "color": "#b03a2e",
+      "cluster": true,
+      "note": "資料來源：TDX 運輸資料流通服務"
+    },
+    {
+      "id": "railNetwork",
+      "category": "transport",
+      "title": "軌道路網",
+      "file": "railNetwork/railNetwork.parquet",
+      "color": "#5d6d7e",
+      "note": "資料來源：TDX 運輸資料流通服務"
+    },
+    {
+      "id": "airport",
+      "category": "transport",
+      "title": "機場",
+      "file": "airport/airport.parquet",
+      "color": "#2471a3",
+      "note": "資料來源：TDX 運輸資料流通服務"
+    },
+    {
+      "id": "port",
+      "category": "transport",
+      "title": "港口",
+      "file": "port/port.parquet",
+      "color": "#148f77",
+      "note": "資料來源：TDX 運輸資料流通服務"
+    },
+    {
+      "id": "bikeNetwork",
+      "category": "transport",
+      "title": "自行車道路網",
+      "file": "bikeNetwork/bikeNetwork.parquet",
+      "color": "#28b463",
+      "note": "資料來源：TDX 運輸資料流通服務"
+    },
+    {
+      "id": "freewayNetwork",
+      "category": "transport",
+      "title": "國道路網",
+      "file": "freewayNetwork/freewayNetwork.parquet",
+      "color": "#1b4f72",
+      "note": "資料來源：TDX 運輸資料流通服務"
+    },
+    {
+      "id": "expresswayNetwork",
+      "category": "transport",
+      "title": "省道快速公路路網",
+      "file": "expresswayNetwork/expresswayNetwork.parquet",
+      "color": "#7d3c98",
+      "note": "資料來源：TDX 運輸資料流通服務"
+    },
+    {
+      "id": "provincialRoadNetwork",
+      "category": "transport",
+      "title": "省道路網",
+      "file": "provincialRoadNetwork/provincialRoadNetwork.parquet",
+      "color": "#ca6f1e",
+      "note": "資料來源：TDX 運輸資料流通服務"
     }
   ]
 }

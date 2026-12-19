@@ -17,9 +17,9 @@ def test_repo_jsonl_files_are_loadable(file_name):
         assert json.loads(r.config_json)["task_name"] == r.task_name
 
 
-def test_crawler_config_has_13_tasks():
+def test_crawler_config_has_21_tasks():
     rows = load_jsonl_rows(str(DATA_DIR / TABLE_FILES["crawler_config"]))
-    assert len(rows) == 13
+    assert len(rows) == 21
 
 
 def test_skips_blank_lines_and_keeps_unicode(tmp_path):
