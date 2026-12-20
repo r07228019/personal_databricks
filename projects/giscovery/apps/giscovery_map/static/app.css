@@ -297,6 +297,7 @@ body.sorting, body.sorting * { cursor: grabbing !important; }
 .legend.collapsed .legend-body { display: none; }
 .legend-item { display: flex; align-items: flex-start; gap: 8px; padding: 3px 0; font-size: 12.5px; }
 .legend-item .swatch { margin-top: 1px; }
+.legend-item.below-min-zoom { opacity: 0.45; }
 .legend-group { color: var(--muted); font-size: 11.5px; margin-top: 6px; }
 
 /* ---------- MapLibre controls, scale, cursor coordinates, popups ---------- */

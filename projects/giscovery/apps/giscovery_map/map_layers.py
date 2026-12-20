@@ -56,6 +56,8 @@ class LayerSpec:
     default_visible: bool = False
     hidden_fields: tuple[str, ...] = ()
     note: str | None = None
+    # Below this map zoom the layer is neither drawn nor downloaded (for very large layers); None = always
+    min_zoom: float | None = None
 
     def public(self) -> dict[str, Any]:
         """前端需要的設定（不含 Volume 內的檔案路徑）。"""
@@ -67,6 +69,7 @@ class LayerSpec:
             "cluster": self.cluster,
             "default_visible": self.default_visible,
             "note": self.note,
+            "min_zoom": self.min_zoom,
         }
 
 
@@ -98,6 +101,10 @@ def parse_catalog(data: dict[str, Any]) -> Catalog:
             raise CatalogError(f"layer {layer.id!r} has unknown category {layer.category!r}")
         if not _COLOR_RE.match(layer.color):
             raise CatalogError(f"layer {layer.id!r} color must be #RRGGBB, got {layer.color!r}")
+        if layer.min_zoom is not None and (
+            isinstance(layer.min_zoom, bool) or not isinstance(layer.min_zoom, (int, float)) or not 0 <= layer.min_zoom <= 22
+        ):
+            raise CatalogError(f"layer {layer.id!r} min_zoom must be a number between 0 and 22, got {layer.min_zoom!r}")
         parts = layer.file.split("/")
         if not layer.file.endswith(".parquet") or layer.file.startswith("/") or ".." in parts:
             raise CatalogError(f"layer {layer.id!r} file must be a relative .parquet path, got {layer.file!r}")

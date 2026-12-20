@@ -64,6 +64,10 @@ def test_catalog_covers_every_geo_config_task():
         ({"file": "a/a.csv"}, "relative .parquet"),
         ({"id": "a b"}, "must match"),
         ({"colour": "#112233"}, "unknown keys"),
+        ({"min_zoom": 23}, "min_zoom"),
+        ({"min_zoom": -1}, "min_zoom"),
+        ({"min_zoom": "11"}, "min_zoom"),
+        ({"min_zoom": True}, "min_zoom"),
     ],
 )
 def test_parse_catalog_rejects_invalid_layers(overrides, message):
@@ -82,6 +86,8 @@ def test_public_layer_hides_volume_path():
     layer = parse_catalog(minimal_catalog(hidden_fields=["x"], note="n")).layers[0]
     assert layer.hidden_fields == ("x",)
     assert "file" not in layer.public() and layer.public()["note"] == "n"
+    assert layer.public()["min_zoom"] is None
+    assert parse_catalog(minimal_catalog(min_zoom=11)).layers[0].public()["min_zoom"] == 11
 
 
 @pytest.mark.parametrize(

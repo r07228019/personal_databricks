@@ -233,8 +233,16 @@ function setOrder(update) {
 const resetOrder = () => setOrder((order) => Object.assign(order, emptyOrder()));
 const effectiveOn = (layer) => Boolean(state.categoryOn.get(layer.category) && state.layerOn.get(layer.id));
 const isClustered = (layer) => layer.cluster && family(layer) === 'point';
+// Large layers set min_zoom in layers.json: below it they are neither drawn nor downloaded
+const hasMinZoom = (layer) => typeof layer.min_zoom === 'number';
+const belowMinZoom = (layer) => hasMinZoom(layer) && map.getZoom() < layer.min_zoom;
 
 function mapLayerDefs(layer) {
+  const defs = baseLayerDefs(layer);
+  return hasMinZoom(layer) ? defs.map((def) => ({ ...def, minzoom: layer.min_zoom })) : defs;
+}
+
+function baseLayerDefs(layer) {
   const src = sourceId(layer);
   const color = layer.color;
   const selected = ['boolean', ['feature-state', 'selected'], false];
@@ -334,7 +342,7 @@ function applyVisibility() {
     for (const def of mapLayerDefs(layer)) {
       if (map.getLayer(def.id)) map.setLayoutProperty(def.id, 'visibility', on ? 'visible' : 'none');
     }
-    if (on) ensureData(layer);
+    if (on && !belowMinZoom(layer)) ensureData(layer);
   }
   renderTree();
   renderLegend();
@@ -374,7 +382,17 @@ function zoomToLayer(layer) {
   const bbox = layer.status?.bbox;
   if (!bbox) return;
   showLayer(layer);
-  map.fitBounds([[bbox[0], bbox[1]], [bbox[2], bbox[3]]], { padding: 60, maxZoom: 15 });
+  const bounds = [[bbox[0], bbox[1]], [bbox[2], bbox[3]]];
+  const camera = map.cameraForBounds(bounds, { padding: 60, maxZoom: 15 });
+  if (hasMinZoom(layer) && camera && camera.zoom < layer.min_zoom) {
+    // The whole extent would be below the layer's min zoom (nothing drawn): zoom in to min_zoom instead,
+    // around the current view when it is inside the layer's extent, otherwise around the extent's centre
+    const c = map.getCenter();
+    const inside = c.lng >= bbox[0] && c.lng <= bbox[2] && c.lat >= bbox[1] && c.lat <= bbox[3];
+    map.easeTo({ center: inside ? c : camera.center, zoom: layer.min_zoom });
+    return;
+  }
+  map.fitBounds(bounds, { padding: 60, maxZoom: 15 });
 }
 
 // Centre on the layer extent and keep the current zoom
@@ -573,6 +591,7 @@ function layerMeta(layer) {
   const parts = [];
   if (typeof s.feature_count === 'number') parts.push(`${s.feature_count.toLocaleString('zh-TW')} 筆`);
   if (s.last_modified) parts.push(`更新 ${formatTime(s.last_modified)}`);
+  if (hasMinZoom(layer)) parts.push(belowMinZoom(layer) ? `放大至第 ${layer.min_zoom} 級以上才顯示` : `第 ${layer.min_zoom} 級以上顯示`);
   return parts.join('・');
 }
 
@@ -713,8 +732,9 @@ function renderLegend() {
     legendBody.append(group);
     for (const layer of layers) {
       const item = document.createElement('div');
-      item.className = 'legend-item';
+      item.className = `legend-item${belowMinZoom(layer) ? ' below-min-zoom' : ''}`;
       item.append(swatch(layer), document.createTextNode(layer.title));
+      if (belowMinZoom(layer)) item.title = `放大至第 ${layer.min_zoom} 級以上才顯示`;
       legendBody.append(item);
     }
   }
@@ -884,6 +904,18 @@ applyTheme();
 // Overlays are added once both the style and the catalog are ready, whichever comes last, and again after
 // every basemap switch (setStyle drops them). Tracked with our own flag: map.isStyleLoaded() also waits
 // for tiles, so it can still be false after `style.load` has fired, and the overlays would never be added.
+// Crossing a layer's min_zoom starts its download and refreshes the sidebar hint and legend
+let belowState = '';
+map.on('zoomend', () => {
+  const layers = state.layers.filter(hasMinZoom);
+  const now = layers.map((layer) => (belowMinZoom(layer) ? '1' : '0')).join('');
+  if (now === belowState) return;
+  belowState = now;
+  for (const layer of layers) if (effectiveOn(layer) && !belowMinZoom(layer)) ensureData(layer);
+  renderTree();
+  renderLegend();
+});
+
 let styleReady = false;
 map.on('style.load', () => {
   styleReady = true;

@@ -5,12 +5,18 @@ crawlers/<task_name>.py 直接 re-export 本模組的 main()，各 task 的差�
     download_url    API 網址；有 {key} 時會依 tdx_keys 逐一代入（例如各營運業者、各縣市），結果合併成一個檔
     tdx_keys        {key} 要代入的值清單
     tdx_key_field   把代入的 key 寫進每個 feature 屬性的欄位名（選填，例如 OperatorCode、CityCode）
+    tdx_format      geojson（預設）：要 $format=GEOJSON，回應必須是 FeatureCollection
+                    json_wkt：要 $format=JSON，回應是記錄陣列、幾何是 Geometry 欄位的 WKT，由本模組轉成 GeoJSON
+                    （TDX 自己轉 GeoJSON 遇到壞幾何會回 HTTP 500，例如自行車道路網）
     secret_scope    TDX 金鑰所在的 secret scope（預設 gis-scope，key 為 tdx-client-id / tdx-client-secret）
     file_format     固定 geojson
 
-流程：取 token（Client Credentials）→ 依序呼叫每個 key（固定加 $format=GEOJSON）→ 檢查每個回應都是
-FeatureCollection → 把 TDX 包在 properties.model 的屬性攤平 → 全部成功才合併寫成 <task_name>.geojson。
+流程：取 token（Client Credentials）→ 依序呼叫每個 key → 檢查每個回應的格式 → 把 TDX 包在 properties.model
+的屬性攤平 → 全部成功才合併寫成 <task_name>.geojson。
 任何一個呼叫最終失敗都會拋錯、不寫檔，Volume 上既有的檔案維持不動（下游 etl / geo task 也不會執行）。
+
+每次呼叫都固定帶 $top=TOP_LIMIT：TDX 的道路路網等端點沒帶 $top 時會回 HTTP 200 的空內容（後端 SQL 缺 @limit），
+帶了才會回完整資料。回傳筆數達到 TOP_LIMIT 時可能被截斷，直接拋錯。
 
 用量限制（基礎會員，見 https://tdx.transportdata.tw/pricing）：每把金鑰每分鐘 5 次，超過回 HTTP 429；
 每月 3 點（基礎服務 1,500 次或 150 MB 扣 1 點，兩者合併計算），用到 105% 會停權到月底。所以：
@@ -20,6 +26,7 @@ FeatureCollection → 把 TDX 包在 properties.model 的屬性攤平 → 全部
 """
 
 import json
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -40,7 +47,11 @@ MAX_ATTEMPTS = 4
 # Waits retry_wait * attempt seconds before the next attempt (60, 120, 180 s by default)
 RETRY_WAIT_SECONDS = 60.0
 RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504})
-TIMEOUT_SECONDS = 120
+TIMEOUT_SECONDS = 300
+# Some TDX endpoints return an empty body unless $top is given; reaching this many rows means the response may be cut off
+TOP_LIMIT = 1_000_000
+FORMATS = ("geojson", "json_wkt")
+WKT_GEOMETRY_FIELD = "Geometry"
 
 
 class TdxError(RuntimeError):
@@ -152,6 +163,7 @@ class TdxTaskConfig:
     keys: tuple[str, ...]
     key_field: str | None
     secret_scope: str
+    source_format: str = "geojson"
 
 
 def parse_task_config(params: dict[str, Any]) -> TdxTaskConfig:
@@ -159,8 +171,11 @@ def parse_task_config(params: dict[str, Any]) -> TdxTaskConfig:
     url = params.get("download_url") or ""
     if not url.startswith(API_PREFIX):
         raise ValueError(f"{task_name}: download_url 必須是 {API_PREFIX} 開頭的 TDX API，收到 {url!r}")
-    if "$format" in url:
-        raise ValueError(f"{task_name}: download_url 不要帶 $format，程式固定加 $format=GEOJSON")
+    if "$format" in url or "$top" in url:
+        raise ValueError(f"{task_name}: download_url 不要帶 $format / $top，由程式依 tdx_format 加上")
+    source_format = params.get("tdx_format") or "geojson"
+    if source_format not in FORMATS:
+        raise ValueError(f"{task_name}: tdx_format 必須是 {FORMATS} 之一，收到 {source_format!r}")
     if params.get("file_format") != "geojson":
         raise ValueError(f"{task_name}: TDX GIS 圖資的 file_format 必須是 geojson")
     keys = params.get("tdx_keys") or []
@@ -176,12 +191,57 @@ def parse_task_config(params: dict[str, Any]) -> TdxTaskConfig:
         keys=tuple(keys),
         key_field=params.get("tdx_key_field") or None,
         secret_scope=params.get("secret_scope") or DEFAULT_SECRET_SCOPE,
+        source_format=source_format,
     )
 
 
-def build_url(template: str, key: str | None = None) -> str:
+def build_url(template: str, key: str | None = None, source_format: str = "geojson") -> str:
     url = template.replace("{key}", quote(key, safe="")) if key is not None else template
-    return f"{url}{'&' if '?' in url else '?'}$format=GEOJSON"
+    fmt = "GEOJSON" if source_format == "geojson" else "JSON"
+    return f"{url}{'&' if '?' in url else '?'}$format={fmt}&$top={TOP_LIMIT}"
+
+
+# ---------------------------------------------------------------------------
+# WKT → GeoJSON（json_wkt 模式）；只支援 TDX 圖資用到的 POINT / LINESTRING / MULTILINESTRING
+# ---------------------------------------------------------------------------
+
+_WKT_RE = re.compile(r"^\s*([A-Za-z]+)\s*(?:ZM|Z|M)?\s*(.*?)\s*$", re.S)
+
+
+def _wkt_coords(text: str) -> list[list[float]]:
+    coords = []
+    for pair in text.split(","):
+        values = pair.split()
+        if len(values) < 2:
+            raise ValueError(f"WKT 座標格式不對：{pair!r}")
+        coords.append([float(values[0]), float(values[1])])
+    return coords
+
+
+def wkt_to_geojson(wkt: str | None) -> tuple[dict[str, Any] | None, int]:
+    """WKT → (GeoJSON geometry 或 None, 去掉的線段數)。
+
+    TDX 的 MULTILINESTRING 偶爾混有只有一個點的線段（沒有長度、畫不出來，也是 TDX 轉 GeoJSON 回 500 的原因），
+    這些線段直接去掉、保留其他線段；整個幾何都沒有可用的線段（或是 EMPTY、空值）時回傳 None。
+    """
+    if not wkt or not wkt.strip():
+        return None, 0
+    match = _WKT_RE.match(wkt)
+    kind, body = (match.group(1).upper(), match.group(2)) if match else ("", "")
+    if body.upper() == "EMPTY":
+        return None, 0
+    if kind == "POINT":
+        (coord,) = _wkt_coords(body.strip("() "))
+        return {"type": "Point", "coordinates": coord}, 0
+    if kind == "LINESTRING":
+        coords = _wkt_coords(body.strip("() "))
+        return ({"type": "LineString", "coordinates": coords}, 0) if len(coords) >= 2 else (None, 1)
+    if kind == "MULTILINESTRING":
+        parts = [_wkt_coords(part) for part in re.findall(r"\(([^()]*)\)", body)]
+        kept = [part for part in parts if len(part) >= 2]
+        dropped = len(parts) - len(kept)
+        return ({"type": "MultiLineString", "coordinates": kept}, dropped) if kept else (None, dropped)
+    raise ValueError(f"不支援的 WKT 幾何類型：{wkt[:40]!r}")
 
 
 def flatten_properties(properties: dict[str, Any] | None) -> dict[str, Any]:
@@ -213,6 +273,27 @@ def features_of(data: Any, label: str) -> list[dict[str, Any]]:
     return data["features"]
 
 
+def features_from_wkt_records(data: Any, label: str) -> tuple[list[dict[str, Any]], int, int]:
+    """json_wkt：記錄陣列 → (features, 去掉的單點線段數, 沒有可用幾何而略過的筆數)。"""
+    if not isinstance(data, list):
+        raise TdxError(f"{label}: 回應不是 JSON 陣列（{_snippet(json.dumps(data, ensure_ascii=False))!r}）")
+    features, dropped_parts, skipped = [], 0, 0
+    for record in data:
+        if not isinstance(record, dict):
+            raise TdxError(f"{label}: 陣列元素不是物件（{_snippet(json.dumps(record, ensure_ascii=False))!r}）")
+        properties = {k: v for k, v in record.items() if k != WKT_GEOMETRY_FIELD}
+        try:
+            geometry, dropped = wkt_to_geojson(record.get(WKT_GEOMETRY_FIELD))
+        except ValueError as e:
+            raise TdxError(f"{label}: {e}") from None
+        dropped_parts += dropped
+        if geometry is None:
+            skipped += 1
+            continue
+        features.append({"type": "Feature", "geometry": geometry, "properties": properties})
+    return features, dropped_parts, skipped
+
+
 def collect_features(client: Any, cfg: TdxTaskConfig) -> tuple[list[dict[str, Any]], dict[str, int]]:
     """依序呼叫每個 key 並合併 features，回傳 (features, 每個 key 的筆數)。
 
@@ -222,7 +303,18 @@ def collect_features(client: Any, cfg: TdxTaskConfig) -> tuple[list[dict[str, An
     counts: dict[str, int] = {}
     for key in cfg.keys or (None,):
         label = f"{cfg.task_name}[{key}]" if key else cfg.task_name
-        batch = features_of(client.get_json(build_url(cfg.url_template, key), label), label)
+        data = client.get_json(build_url(cfg.url_template, key, cfg.source_format), label)
+        note = ""
+        if cfg.source_format == "json_wkt":
+            rows = len(data) if isinstance(data, list) else 0
+            batch, dropped_parts, skipped = features_from_wkt_records(data, label)
+            if dropped_parts or skipped:
+                note = f"（去掉 {dropped_parts:,} 段單點線段，{skipped:,} 筆沒有可用幾何而略過）"
+        else:
+            batch = features_of(data, label)
+            rows = len(batch)
+        if rows >= TOP_LIMIT:
+            raise TdxError(f"{label}: 回傳 {rows:,} 筆、達到 $top 上限，可能被截斷，不寫檔")
         counts[key or cfg.task_name] = len(batch)
         if not batch:
             print(f"  [tdx] warning: {label} 沒有資料")
@@ -231,7 +323,7 @@ def collect_features(client: Any, cfg: TdxTaskConfig) -> tuple[list[dict[str, An
             if cfg.key_field and key:
                 props = {cfg.key_field: key, **props}
             features.append({"type": "Feature", "geometry": feature.get("geometry"), "properties": props})
-        print(f"  [tdx] {label}: {len(batch):,} feature(s)")
+        print(f"  [tdx] {label}: {len(batch):,} feature(s){note}")
     if not features:
         raise TdxError(f"{cfg.task_name}: 所有呼叫都沒有資料，不寫檔")
     return features, counts
