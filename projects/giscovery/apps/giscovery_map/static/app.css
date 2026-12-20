@@ -280,9 +280,9 @@ body.sorting, body.sorting * { cursor: grabbing !important; }
 .swatch.polygon { border: 2px solid; border-radius: 2px; }
 
 /* ---------- legend (a MapLibre control in the bottom-right corner, stacked above the attribution) ---------- */
+/* Shrinks to fit the visible layer names (the control corner floats it right); long names wrap at max-width */
 .legend {
-  min-width: 200px;
-  max-width: 280px;
+  max-width: 200px;
   max-height: 45vh;
   display: flex;
   flex-direction: column;
