@@ -136,8 +136,8 @@
       "title": "省道路網",
       "file": "provincialRoadNetwork/provincialRoadNetwork.parquet",
       "color": "#ca6f1e",
-      "min_zoom": 11,
-      "note": "資料來源：TDX 運輸資料流通服務；約 5 萬段，放大到第 11 級以上才載入、顯示"
+      "min_zoom": 9.5,
+      "note": "資料來源：TDX 運輸資料流通服務；約 5 萬段，放大到第 9.5 級以上才載入、顯示"
     }
   ]
 }
