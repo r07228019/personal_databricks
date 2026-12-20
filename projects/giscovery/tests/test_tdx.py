@@ -9,7 +9,10 @@ from giscovery_crawler import tdx
 PROJECT_DIR = Path(__file__).resolve().parents[1]
 CRAWLER_JSONL = PROJECT_DIR / "config" / "crawler-config.jsonl"
 GEO_JSONL = PROJECT_DIR / "config" / "geo-config.jsonl"
-TDX_TASKS = ["railStation", "railNetwork", "airport", "port"]
+TDX_TASKS = [
+    "railStation", "railNetwork", "airport", "port", "bikeNetwork",
+    "freewayNetwork", "expresswayNetwork", "provincialRoadNetwork",
+]
 
 
 def _jsonl(path):
@@ -63,6 +66,8 @@ def _params(**overrides):
     [
         ({"download_url": "https://example.com/x"}, "TDX API"),
         ({"download_url": "https://tdx.transportdata.tw/api/basic/V3/Map/Demo/{key}?$format=JSON"}, r"\$format"),
+        ({"download_url": "https://tdx.transportdata.tw/api/basic/V3/Map/Demo/{key}?$top=10"}, r"\$top"),
+        ({"tdx_format": "xml"}, "tdx_format"),
         ({"file_format": "json"}, "geojson"),
         ({"tdx_keys": None}, "同時有"),
         ({"download_url": "https://tdx.transportdata.tw/api/basic/V3/Map/Demo"}, "同時有"),
@@ -75,10 +80,38 @@ def test_parse_task_config_rejects_invalid(overrides, message):
         tdx.parse_task_config(_params(**overrides))
 
 
-def test_build_url_adds_geojson_format_and_quotes_key():
-    assert tdx.build_url("https://h/api/x") == "https://h/api/x?$format=GEOJSON"
-    assert tdx.build_url("https://h/api/x?$top=1") == "https://h/api/x?$top=1&$format=GEOJSON"
-    assert tdx.build_url("https://h/api/{key}", "a b") == "https://h/api/a%20b?$format=GEOJSON"
+def test_build_url_adds_format_and_top_and_quotes_key():
+    top = f"$top={tdx.TOP_LIMIT}"
+    assert tdx.build_url("https://h/api/x") == f"https://h/api/x?$format=GEOJSON&{top}"
+    assert tdx.build_url("https://h/api/x?$select=a") == f"https://h/api/x?$select=a&$format=GEOJSON&{top}"
+    assert tdx.build_url("https://h/api/{key}", "a b") == f"https://h/api/a%20b?$format=GEOJSON&{top}"
+    assert tdx.build_url("https://h/api/{key}", "A", "json_wkt") == f"https://h/api/A?$format=JSON&{top}"
+
+
+@pytest.mark.parametrize(
+    "wkt, geometry, dropped",
+    [
+        ("POINT (121.5 25.0)", {"type": "Point", "coordinates": [121.5, 25.0]}, 0),
+        ("LINESTRING (1 2, 3 4)", {"type": "LineString", "coordinates": [[1, 2], [3, 4]]}, 0),
+        ("LINESTRING (1 2)", None, 1),
+        ("MULTILINESTRING ((1 2, 3 4), (5 6, 7 8))", {"type": "MultiLineString", "coordinates": [[[1, 2], [3, 4]], [[5, 6], [7, 8]]]}, 0),
+        # TDX bikeway data: a one-point part makes TDX's own GeoJSON conversion fail with HTTP 500
+        ("MULTILINESTRING ((121.49 25.24), (121.5 25.25, 121.6 25.26))", {"type": "MultiLineString", "coordinates": [[[121.5, 25.25], [121.6, 25.26]]]}, 1),
+        ("MULTILINESTRING ((1 2), (3 4))", None, 2),
+        ("MULTILINESTRING Z ((1 2 9, 3 4 9))", {"type": "MultiLineString", "coordinates": [[[1, 2], [3, 4]]]}, 0),
+        ("MULTILINESTRING EMPTY", None, 0),
+        ("", None, 0),
+        (None, None, 0),
+    ],
+)
+def test_wkt_to_geojson(wkt, geometry, dropped):
+    assert tdx.wkt_to_geojson(wkt) == (geometry, dropped)
+
+
+@pytest.mark.parametrize("wkt", ["POLYGON ((0 0, 1 0, 1 1, 0 0))", "LINESTRING (1 x, 2 3)", "LINESTRING (1, 2 3)"])
+def test_wkt_to_geojson_rejects_unsupported_or_malformed(wkt):
+    with pytest.raises(ValueError):
+        tdx.wkt_to_geojson(wkt)
 
 
 def test_flatten_properties_unwraps_model_and_nested_values():
@@ -120,7 +153,7 @@ def test_main_merges_every_key_into_one_geojson():
     sink = FakeSink()
     params = _params(tdx_keys=["A", "B", "C"], tdx_key_field="OperatorCode")
     assert tdx.main(sink, params, secrets=None, client=client) == ["/sink/demo.geojson"]
-    assert client.urls[0] == "https://tdx.transportdata.tw/api/basic/V3/Map/Demo/A?$format=GEOJSON"
+    assert client.urls[0] == "https://tdx.transportdata.tw/api/basic/V3/Map/Demo/A?$format=GEOJSON&$top=1000000"
     data = json.loads(sink.files["demo.geojson"])
     assert [f["properties"] for f in data["features"]] == [
         {"OperatorCode": "A", "StationID": "1"},
@@ -128,11 +161,45 @@ def test_main_merges_every_key_into_one_geojson():
     ]
 
 
+def test_main_json_wkt_converts_records_and_repairs_one_point_parts():
+    records_a = [
+        {"RoadName": "a", "Geometry": "MULTILINESTRING ((121 25), (121 25, 121.1 25.1))", "Name": {"Zh_tw": "甲"}},
+        {"RoadName": "b", "Geometry": "MULTILINESTRING ((121 25))"},  # nothing drawable: skipped
+    ]
+    client = FakeClient([records_a, []])
+    sink = FakeSink()
+    params = _params(tdx_keys=["Taipei", "Lienchiang"], tdx_key_field="CityCode", tdx_format="json_wkt")
+    tdx.main(sink, params, None, client=client)
+    assert client.urls[0].endswith("/Taipei?$format=JSON&$top=1000000")
+    (feature,) = json.loads(sink.files["demo.geojson"])["features"]
+    assert feature["geometry"] == {"type": "MultiLineString", "coordinates": [[[121, 25], [121.1, 25.1]]]}
+    assert feature["properties"] == {"CityCode": "Taipei", "RoadName": "a", "Name_Zh_tw": "甲"}
+
+
+@pytest.mark.parametrize(
+    "response, message",
+    [({"type": "FeatureCollection", "features": []}, "JSON 陣列"), (["x"], "物件"), ([{"Geometry": "POLYGON ((0 0, 1 1, 0 0))"}], "WKT")],
+)
+def test_main_json_wkt_rejects_unexpected_responses(response, message):
+    sink = FakeSink()
+    with pytest.raises(tdx.TdxError, match=message):
+        tdx.main(sink, _params(tdx_keys=["A"], tdx_format="json_wkt"), None, client=FakeClient([response]))
+    assert sink.files == {}
+
+
+def test_main_fails_when_a_response_reaches_the_top_limit(monkeypatch):
+    monkeypatch.setattr(tdx, "TOP_LIMIT", 2)
+    sink = FakeSink()
+    with pytest.raises(tdx.TdxError, match="截斷"):
+        tdx.main(sink, _params(tdx_keys=["A"]), None, client=FakeClient([_fc(_point({}), _point({}))]))
+    assert sink.files == {}
+
+
 def test_main_without_keys_calls_once():
     client = FakeClient([_fc(_point({"model": {"AirportID": "TPE"}}))])
     sink = FakeSink()
     tdx.main(sink, _params(download_url="https://tdx.transportdata.tw/api/basic/V3/Map/Air", tdx_keys=None), None, client=client)
-    assert client.urls == ["https://tdx.transportdata.tw/api/basic/V3/Map/Air?$format=GEOJSON"]
+    assert client.urls == ["https://tdx.transportdata.tw/api/basic/V3/Map/Air?$format=GEOJSON&$top=1000000"]
     assert json.loads(sink.files["demo.geojson"])["features"][0]["properties"] == {"AirportID": "TPE"}
 
 
